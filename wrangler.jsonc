@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "time-work-manager",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-26",
+  "assets": { "directory": "worker/assets", "binding": "ASSETS" },
+  "d1_databases": [{ "binding": "DB", "database_name": "time-work-manager", "database_id": "REPLACE_AFTER_D1_CREATE", "migrations_dir": "migrations" }],
+  "triggers": { "crons": ["*/5 * * * *"] }
+}

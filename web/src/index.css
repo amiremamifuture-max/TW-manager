@@ -1,0 +1,74 @@
+﻿@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0f1726;
+  --bg2: #182235;
+  --text: #eef3fb;
+  --muted: #9aa8bf;
+  --gold: #d7b46a;
+  --card: #182235;
+  --card2: #202c42;
+  --border: rgba(215, 180, 106, 0.18);
+}
+
+html[data-theme="light"] {
+  --bg: #f6f4ef;
+  --bg2: #ffffff;
+  --text: #182235;
+  --muted: #5d6b80;
+  --gold: #b58a2f;
+  --card: #ffffff;
+  --card2: #f0ede6;
+  --border: rgba(24, 34, 53, 0.1);
+}
+
+body {
+  margin: 0;
+  font-family: Inter, "Segoe UI", Tahoma, sans-serif;
+  background: radial-gradient(1200px 500px at 50% -10%, rgba(215,180,106,0.14), transparent), var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+* { box-sizing: border-box; }
+button, input, select, textarea { font: inherit; }
+input, select, textarea {
+  width: 100%;
+  background: var(--card2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.75rem 0.9rem;
+}
+label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.35rem; }
+.card {
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+}
+.btn {
+  border: 1px solid transparent;
+  border-radius: 0.85rem;
+  padding: 0.7rem 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-primary { background: var(--gold); color: #182235; }
+.btn-secondary { background: transparent; color: var(--text); border-color: var(--border); }
+.btn-danger { background: #8f2f3a; color: #fff; }
+.chip { padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.75rem; background: rgba(215,180,106,0.14); color: var(--gold); }
+.muted { color: var(--muted); }
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  background: color-mix(in srgb, var(--bg2) 96%, transparent);
+  border-top: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-bottom { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+.rtl { direction: rtl; }
+.fade-in { animation: fade .18s ease-out; }
+@keyframes fade { from { opacity: .5; transform: translateY(4px);} to { opacity:1; transform:none;} }

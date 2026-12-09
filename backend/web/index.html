@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Time & Work Manager</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root{color-scheme:dark;--bg:#111827;--surface:#1f2937;--gold:#fbbf24;--text:#f9fafb;--muted:#9ca3af}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui;padding:20px}.card{background:var(--surface);border-radius:20px;padding:20px;box-shadow:0 8px 30px #0003}h1{margin:0 0 8px;font-size:24px}p{color:var(--muted)}.tabs{display:flex;gap:8px;margin-top:24px}.tab{flex:1;background:#374151;border:0;border-radius:14px;padding:12px 4px;color:var(--text);font:inherit}.tab:first-child{background:var(--gold);color:#111827;font-weight:700}
+  </style>
+</head>
+<body><main class="card"><h1>Time &amp; Work Manager</h1><p id="status">Connecting to Telegram…</p><div class="tabs"><button class="tab">Personal</button><button class="tab">Group</button><button class="tab">Messages</button><button class="tab">Support</button></div></main>
+<script>
+const tg=window.Telegram?.WebApp;tg?.ready();
+if(tg?.initData){fetch('/api/me',{headers:{'X-Telegram-Init-Data':tg.initData}}).then(r=>r.json()).then(me=>document.querySelector('#status').textContent=`Welcome, ${me.first_name}`).catch(()=>document.querySelector('#status').textContent='Authentication failed. Open this page from Telegram.');}else document.querySelector('#status').textContent='Open this Mini App from Telegram.';
+</script></body></html>

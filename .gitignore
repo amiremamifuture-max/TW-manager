@@ -1,0 +1,10 @@
+.env
+__pycache__/
+.venv/
+node_modules/
+dist/
+*.db
+*.sqlite3
+*.egg-info/
+.pytest_cache/
+.dev.vars

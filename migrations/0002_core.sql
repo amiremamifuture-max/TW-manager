@@ -1,0 +1,135 @@
+﻿-- Migration: 0002_core.sql (Alembic-compatible SQL, applied via scripts/migrate.py or wrangler for Worker)
+CREATE TABLE IF NOT EXISTS sections (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '#fbbf24',
+  position INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_sections_user_id ON sections(user_id);
+CREATE TABLE IF NOT EXISTS groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_groups_owner_id ON groups(owner_id);
+CREATE TABLE IF NOT EXISTS group_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member',
+  joined_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(group_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS ix_group_members_user_id ON group_members(user_id);
+CREATE TABLE IF NOT EXISTS invite_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  token TEXT NOT NULL UNIQUE,
+  created_by BIGINT NOT NULL,
+  expires_at TIMESTAMPTZ,
+  max_uses INTEGER,
+  uses INTEGER NOT NULL DEFAULT 0,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_invite_links_group_id ON invite_links(group_id);
+CREATE TABLE IF NOT EXISTS tables (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  section_id INTEGER REFERENCES sections(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  table_type TEXT NOT NULL DEFAULT 'custom',
+  period TEXT NOT NULL DEFAULT 'weekly',
+  is_group INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_tables_owner_user_id ON tables(owner_user_id);
+CREATE INDEX IF NOT EXISTS ix_tables_group_id ON tables(group_id);
+CREATE TABLE IF NOT EXISTS table_rules (
+  table_id INTEGER PRIMARY KEY REFERENCES tables(id) ON DELETE CASCADE,
+  score_min TEXT NOT NULL DEFAULT '0',
+  score_max TEXT NOT NULL DEFAULT '10',
+  weight_min TEXT NOT NULL DEFAULT '0',
+  weight_max TEXT NOT NULL DEFAULT '10',
+  weight_default TEXT NOT NULL DEFAULT '1',
+  aggregation TEXT NOT NULL DEFAULT 'weighted_sum',
+  normalize_percent INTEGER NOT NULL DEFAULT 1,
+  formula TEXT NOT NULL DEFAULT 'weight*score',
+  grade_scale TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS table_periods (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  table_id INTEGER NOT NULL REFERENCES tables(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_table_periods_table_id ON table_periods(table_id);
+CREATE TABLE IF NOT EXISTS entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  period_id INTEGER NOT NULL REFERENCES table_periods.id ON DELETE CASCADE,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  weight TEXT NOT NULL DEFAULT '1',
+  score TEXT NOT NULL DEFAULT '0',
+  description TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_entries_period_id ON entries(period_id);
+CREATE INDEX IF NOT EXISTS ix_entries_user_id ON entries(user_id);
+CREATE TABLE IF NOT EXISTS todos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  section_id INTEGER REFERENCES sections(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  due_at TIMESTAMPTZ,
+  priority TEXT NOT NULL DEFAULT 'medium',
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_todos_user_id ON todos(user_id);
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  target_user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  due_at TIMESTAMPTZ NOT NULL,
+  recurrence TEXT NOT NULL DEFAULT 'once',
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  status TEXT NOT NULL DEFAULT 'scheduled',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  last_sent_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_reminders_due_at ON reminders(due_at, status);
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  amount_stars INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'XTR',
+  telegram_charge_id TEXT NOT NULL UNIQUE,
+  payload TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'paid',
+  refunded_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_payments_user_id ON payments(user_id);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+  group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+  table_id INTEGER REFERENCES tables(id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  details TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_audit_log_group_id ON audit_log(group_id);
