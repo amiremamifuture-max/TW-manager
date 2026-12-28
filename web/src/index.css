@@ -11,10 +11,10 @@
    Light: lavender paper, violet work clay, rose reminders/now, butter support.
    Dark ("midnight clay"): deep indigo ground, brighter candy accents.
    ========================================================================== */
-@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Medium.ttf") format("truetype"); font-weight: 500; font-style: normal; font-display: swap; }
-@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
-@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Black.ttf") format("truetype"); font-weight: 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Vazirmatn"; src: url("/fonts/Vazirmatn-Black.woff2") format("woff2"); font-weight: 900; font-style: normal; font-display: swap; }
 
 :root {
   color-scheme: light;
@@ -60,7 +60,7 @@
   --toast-ink: #ffffff;
   --tl-line: rgba(108, 92, 231, 0.12);
   --ring: 0 0 0 4px rgba(108, 92, 231, 0.26);
-  --dock-bg: rgba(247, 248, 255, 0.9);
+  --dock-bg: rgba(247, 248, 255, 0.97);
   --scrim: rgba(34, 28, 84, 0.42);
   --glow-1: rgba(255, 176, 219, 0.6);
   --glow-2: rgba(150, 207, 255, 0.55);
@@ -68,24 +68,24 @@
   --font: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
 
   /* Clay recipes: outer drop shadow + top-left light + bottom-right shade. */
-  --clay-card: 14px 14px 30px rgba(146, 148, 206, 0.4), -9px -9px 22px rgba(255, 255, 255, 0.95),
-    inset 5px 5px 12px rgba(255, 255, 255, 0.9), inset -6px -6px 14px rgba(158, 162, 214, 0.34);
-  --clay-card-sm: 8px 8px 18px rgba(146, 148, 206, 0.36), -5px -5px 14px rgba(255, 255, 255, 0.95),
-    inset 4px 4px 9px rgba(255, 255, 255, 0.85), inset -4px -4px 9px rgba(158, 162, 214, 0.3);
-  --clay-inset: inset 5px 5px 12px rgba(152, 156, 210, 0.38), inset -5px -5px 12px rgba(255, 255, 255, 0.9);
-  --clay-raised: 8px 12px 22px rgba(86, 70, 214, 0.34), inset 4px 6px 11px rgba(255, 255, 255, 0.5),
-    inset -5px -6px 12px rgba(46, 32, 140, 0.34);
-  --clay-raised-sm: 5px 8px 15px rgba(86, 70, 214, 0.32), inset 3px 4px 8px rgba(255, 255, 255, 0.48),
-    inset -4px -4px 9px rgba(46, 32, 140, 0.32);
-  --clay-pressed: inset 5px 6px 12px rgba(46, 32, 140, 0.38), inset -3px -3px 8px rgba(255, 255, 255, 0.28);
-  --clay-rose: 8px 12px 22px rgba(239, 93, 120, 0.32), inset 4px 6px 11px rgba(255, 255, 255, 0.48),
-    inset -5px -6px 12px rgba(150, 28, 62, 0.3);
-  --clay-rose-sm: 5px 8px 15px rgba(239, 93, 120, 0.3), inset 3px 4px 8px rgba(255, 255, 255, 0.45),
-    inset -4px -4px 9px rgba(150, 28, 62, 0.28);
-  --clay-butter: 8px 12px 22px rgba(235, 152, 36, 0.34), inset 4px 6px 11px rgba(255, 255, 255, 0.55),
-    inset -5px -6px 12px rgba(150, 88, 6, 0.28);
-  --clay-butter-sm: 5px 8px 15px rgba(235, 152, 36, 0.3), inset 3px 4px 8px rgba(255, 255, 255, 0.5),
-    inset -4px -4px 9px rgba(150, 88, 6, 0.26);
+  --clay-card: 9px 11px 18px rgba(146, 148, 206, 0.36), inset 3px 4px 7px rgba(255, 255, 255, 0.85),
+    inset -4px -5px 9px rgba(158, 162, 214, 0.32);
+  --clay-card-sm: 5px 6px 11px rgba(146, 148, 206, 0.34), inset 2px 3px 5px rgba(255, 255, 255, 0.8),
+    inset -3px -3px 6px rgba(158, 162, 214, 0.3);
+  --clay-inset: inset 4px 4px 8px rgba(152, 156, 210, 0.38), inset -4px -4px 8px rgba(255, 255, 255, 0.9);
+  --clay-raised: 5px 8px 13px rgba(86, 70, 214, 0.34), inset 3px 4px 7px rgba(255, 255, 255, 0.5),
+    inset -4px -5px 8px rgba(46, 32, 140, 0.34);
+  --clay-raised-sm: 4px 5px 9px rgba(86, 70, 214, 0.32), inset 2px 3px 5px rgba(255, 255, 255, 0.48),
+    inset -3px -3px 6px rgba(46, 32, 140, 0.32);
+  --clay-pressed: inset 4px 5px 8px rgba(46, 32, 140, 0.38), inset -2px -2px 5px rgba(255, 255, 255, 0.28);
+  --clay-rose: 5px 8px 13px rgba(239, 93, 120, 0.32), inset 3px 4px 7px rgba(255, 255, 255, 0.48),
+    inset -4px -5px 8px rgba(150, 28, 62, 0.3);
+  --clay-rose-sm: 4px 5px 9px rgba(239, 93, 120, 0.3), inset 2px 3px 5px rgba(255, 255, 255, 0.45),
+    inset -3px -3px 6px rgba(150, 28, 62, 0.28);
+  --clay-butter: 5px 8px 13px rgba(235, 152, 36, 0.34), inset 3px 4px 7px rgba(255, 255, 255, 0.55),
+    inset -4px -5px 8px rgba(150, 88, 6, 0.28);
+  --clay-butter-sm: 4px 5px 9px rgba(235, 152, 36, 0.3), inset 2px 3px 5px rgba(255, 255, 255, 0.5),
+    inset -3px -3px 6px rgba(150, 88, 6, 0.26);
 }
 
 html[data-theme="dark"],
@@ -131,29 +131,29 @@ html.dark {
   --toast-ink: #2c2a4a;
   --tl-line: rgba(180, 170, 255, 0.12);
   --ring: 0 0 0 4px rgba(157, 140, 255, 0.36);
-  --dock-bg: rgba(36, 33, 72, 0.9);
+  --dock-bg: rgba(36, 33, 72, 0.97);
   --scrim: rgba(5, 4, 18, 0.64);
   --glow-1: rgba(150, 90, 255, 0.24);
   --glow-2: rgba(70, 140, 255, 0.2);
   --glow-3: rgba(50, 210, 185, 0.13);
-  --clay-card: 14px 16px 30px rgba(5, 3, 22, 0.58), -8px -8px 20px rgba(74, 66, 150, 0.34),
-    inset 4px 5px 11px rgba(128, 118, 222, 0.26), inset -6px -6px 14px rgba(7, 5, 26, 0.55);
-  --clay-card-sm: 8px 9px 18px rgba(5, 3, 22, 0.52), -4px -4px 12px rgba(74, 66, 150, 0.3),
-    inset 3px 4px 8px rgba(128, 118, 222, 0.24), inset -4px -4px 9px rgba(7, 5, 26, 0.5);
-  --clay-inset: inset 5px 5px 12px rgba(5, 3, 22, 0.6), inset -5px -5px 12px rgba(96, 86, 180, 0.28);
-  --clay-raised: 8px 12px 22px rgba(4, 2, 18, 0.55), inset 4px 6px 11px rgba(255, 255, 255, 0.34),
-    inset -5px -6px 12px rgba(30, 18, 110, 0.42);
-  --clay-raised-sm: 5px 8px 15px rgba(4, 2, 18, 0.5), inset 3px 4px 8px rgba(255, 255, 255, 0.32),
-    inset -4px -4px 9px rgba(30, 18, 110, 0.4);
-  --clay-pressed: inset 5px 6px 12px rgba(4, 2, 18, 0.6), inset -3px -3px 8px rgba(255, 255, 255, 0.18);
-  --clay-rose: 8px 12px 22px rgba(4, 2, 18, 0.5), inset 4px 6px 11px rgba(255, 255, 255, 0.32),
-    inset -5px -6px 12px rgba(110, 14, 44, 0.4);
-  --clay-rose-sm: 5px 8px 15px rgba(4, 2, 18, 0.46), inset 3px 4px 8px rgba(255, 255, 255, 0.3),
-    inset -4px -4px 9px rgba(110, 14, 44, 0.38);
-  --clay-butter: 8px 12px 22px rgba(4, 2, 18, 0.5), inset 4px 6px 11px rgba(255, 255, 255, 0.38),
-    inset -5px -6px 12px rgba(120, 64, 0, 0.38);
-  --clay-butter-sm: 5px 8px 15px rgba(4, 2, 18, 0.46), inset 3px 4px 8px rgba(255, 255, 255, 0.34),
-    inset -4px -4px 9px rgba(120, 64, 0, 0.36);
+  --clay-card: 9px 11px 18px rgba(5, 3, 22, 0.56), inset 3px 4px 7px rgba(128, 118, 222, 0.24),
+    inset -4px -5px 9px rgba(7, 5, 26, 0.55);
+  --clay-card-sm: 5px 6px 11px rgba(5, 3, 22, 0.5), inset 2px 3px 5px rgba(128, 118, 222, 0.22),
+    inset -3px -3px 6px rgba(7, 5, 26, 0.5);
+  --clay-inset: inset 4px 4px 8px rgba(5, 3, 22, 0.6), inset -4px -4px 8px rgba(96, 86, 180, 0.28);
+  --clay-raised: 5px 8px 13px rgba(4, 2, 18, 0.55), inset 3px 4px 7px rgba(255, 255, 255, 0.34),
+    inset -4px -5px 8px rgba(30, 18, 110, 0.42);
+  --clay-raised-sm: 4px 5px 9px rgba(4, 2, 18, 0.5), inset 2px 3px 5px rgba(255, 255, 255, 0.32),
+    inset -3px -3px 6px rgba(30, 18, 110, 0.4);
+  --clay-pressed: inset 4px 5px 8px rgba(4, 2, 18, 0.6), inset -2px -2px 5px rgba(255, 255, 255, 0.18);
+  --clay-rose: 5px 8px 13px rgba(4, 2, 18, 0.5), inset 3px 4px 7px rgba(255, 255, 255, 0.32),
+    inset -4px -5px 8px rgba(110, 14, 44, 0.4);
+  --clay-rose-sm: 4px 5px 9px rgba(4, 2, 18, 0.46), inset 2px 3px 5px rgba(255, 255, 255, 0.3),
+    inset -3px -3px 6px rgba(110, 14, 44, 0.38);
+  --clay-butter: 5px 8px 13px rgba(4, 2, 18, 0.5), inset 3px 4px 7px rgba(255, 255, 255, 0.38),
+    inset -4px -5px 8px rgba(120, 64, 0, 0.38);
+  --clay-butter-sm: 4px 5px 9px rgba(4, 2, 18, 0.46), inset 2px 3px 5px rgba(255, 255, 255, 0.34),
+    inset -3px -3px 6px rgba(120, 64, 0, 0.36);
 }
 
 /* ==========================================================================
@@ -170,9 +170,7 @@ body {
   background-color: var(--paper);
   background-image:
     radial-gradient(520px 420px at 90% -6%, var(--glow-1), transparent 68%),
-    radial-gradient(460px 460px at -4% 34%, var(--glow-3), transparent 70%),
     radial-gradient(620px 520px at 104% 102%, var(--glow-2), transparent 72%);
-  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -435,7 +433,6 @@ details.disc > summary:hover { background: var(--ink-wash); }
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 8px;
   background: var(--dock-bg); border: 0; border-radius: 34px;
   box-shadow: var(--clay-card), 0 20px 40px rgba(40, 30, 120, 0.2);
-  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
 }
 .dock button {
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -451,7 +448,7 @@ details.disc > summary:hover { background: var(--ink-wash); }
 
 .overlay {
   position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-end; justify-content: center;
-  background: var(--scrim); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  background: var(--scrim);
   animation: fade-in 0.16s ease-out;
 }
 .sheet {
@@ -610,7 +607,7 @@ html[data-theme="dark"] .welcome-art, html.dark .welcome-art { background: linea
   border: 0; background: var(--surface-2); box-shadow: var(--clay-inset), inset 0 0 0 2px var(--line-strong); color: transparent; cursor: pointer;
   transition: background-color 0.15s ease, box-shadow 0.16s ease, color 0.15s ease;
 }
-.trend-svg { overflow: visible; filter: drop-shadow(2px 3px 4px rgba(108, 92, 231, 0.28)); }
+.trend-svg { overflow: visible; }
 .tick:hover { color: var(--violet); }
 .tick.on { background: var(--violet-grad); box-shadow: var(--clay-raised-sm); color: var(--on-violet); }
 .tick .icon { width: 15px; height: 15px; stroke-width: 3; }
@@ -626,7 +623,7 @@ html[data-theme="dark"] .welcome-art, html.dark .welcome-art { background: linea
 /* Score tables */
 .table-hero { display: flex; align-items: center; gap: 16px; }
 .ring-wrap { position: relative; width: 96px; height: 96px; flex: none; }
-.ring-wrap svg { width: 100%; height: 100%; display: block; transform: rotate(-90deg); filter: drop-shadow(3px 4px 5px rgba(108, 92, 231, 0.25)); }
+.ring-wrap svg { width: 100%; height: 100%; display: block; transform: rotate(-90deg); }
 .ring-track { stroke: var(--surface-2); }
 .ring-value { stroke: var(--violet); transition: stroke-dashoffset 0.5s ease; }
 .ring-label { position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; font-weight: 900; line-height: 1; }
@@ -971,3 +968,24 @@ button.nextup { width: 100%; text-align: start; font: inherit; color: var(--ink)
 button.nextup:hover { filter: brightness(0.985); }
 button.nextup:active { box-shadow: var(--clay-inset); }
 
+/* ==========================================================================
+   Ready-made choices (planning presets)
+   ========================================================================== */
+.preset-block { display: grid; gap: 7px; }
+.preset-label { font-size: 11.5px; font-weight: 800; color: var(--muted); padding-inline-start: 4px; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 7px; }
+.preset-chip {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 38px; padding: 0 13px; border-radius: 999px; border: 0;
+  background: linear-gradient(150deg, var(--card-top), var(--card-bottom)); color: var(--ink-2);
+  font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  box-shadow: 4px 5px 9px rgba(146, 148, 206, 0.32), inset 2px 2px 4px rgba(255, 255, 255, 0.8), inset -2px -2px 5px rgba(158, 162, 214, 0.28);
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+html[data-theme="dark"] .preset-chip, html.dark .preset-chip {
+  box-shadow: 4px 5px 9px rgba(5, 3, 22, 0.5), inset 2px 2px 4px rgba(128, 118, 222, 0.22), inset -2px -2px 5px rgba(7, 5, 26, 0.5);
+}
+.preset-chip:hover { color: var(--violet-deep); }
+.preset-chip:active { transform: translateY(1px); }
+.preset-chip[aria-pressed="true"] { background: var(--violet-grad); color: var(--on-violet); box-shadow: var(--clay-raised-sm); }
+.preset-chip .icon { width: 14px; height: 14px; }
+.preset-chip.time { font-variant-numeric: tabular-nums; }

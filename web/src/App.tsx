@@ -44,6 +44,22 @@ const PERIOD_KEY: Record<string, string> = { daily: "daily", weekly: "weekly", m
 const RECURRENCE_KEY: Record<string, string> = { daily: "daily", weekly: "weekly", monthly: "monthly" };
 const STATUS_KEY: Record<string, string> = { scheduled: "statusScheduled", sent: "statusSent", done: "statusDone", snoozed: "statusSnoozed", failed: "statusFailed" };
 const MAX_STARS = 100000;
+// Ready-made choices for the planning sheet so a task/reminder can be added in one tap.
+const TASK_PRESETS = ["presetMeeting", "presetDeepWork", "presetReview", "presetFollowUp", "presetExercise", "presetStudy", "presetShopping", "presetRest"] as const;
+const REMINDER_PRESETS = ["presetStandup", "presetMedicine", "presetWater", "presetLunch", "presetBill", "presetCallFamily", "presetReport", "presetSleep"] as const;
+const TIME_PRESETS: { key: string; time: string }[] = [
+  { key: "timeMorning", time: "09:00" },
+  { key: "timeNoon", time: "12:00" },
+  { key: "timeAfternoon", time: "15:00" },
+  { key: "timeEvening", time: "18:00" },
+  { key: "timeNight", time: "21:00" },
+];
+const TABLE_TEMPLATES: { key: string; titleKey: string; table_type: Table["table_type"]; period: Table["period"] }[] = [
+  { key: "tplHabits", titleKey: "tplHabitsTitle", table_type: "habits", period: "daily" },
+  { key: "tplTasks", titleKey: "tplTasksTitle", table_type: "tasks", period: "weekly" },
+  { key: "tplGoals", titleKey: "tplGoalsTitle", table_type: "goals", period: "monthly" },
+  { key: "tplSwot", titleKey: "tplSwotTitle", table_type: "swot", period: "monthly" },
+];
 
 function num(v: string, fallback = 0) {
   const n = Number(v);
@@ -223,10 +239,10 @@ export default function App() {
         setLoading(false);
         return;
       }
-      const meRes = await api.me();
+      // One round-trip: the profile and every list are fetched in parallel (previously /api/me ran first).
+      const [meRes, sec, tabls, tds, grps, rems] = await Promise.all([api.me(), api.sections(), api.tables(), api.todos(), api.groups(), api.reminders()]);
       setMe(meRes);
       setSettingsDraft({ ...defaultSettings(), ...meRes.settings });
-      const [sec, tabls, tds, grps, rems] = await Promise.all([api.sections(), api.tables(), api.todos(), api.groups(), api.reminders()]);
       setSections(sec || []);
       setTables(tabls || []);
       setTodos(tds || []);
@@ -1094,6 +1110,25 @@ export default function App() {
 
         <div className="section-gap">
           <Drawer title={tr("newTable")} icon="plus">
+            <div className="preset-block">
+              <span className="preset-label">{tr("readyTemplates")}</span>
+              <div className="preset-row">
+                {TABLE_TEMPLATES.map((tpl) => {
+                  const on = tableForm.title === tr(tpl.titleKey) && tableForm.table_type === tpl.table_type && tableForm.period === tpl.period;
+                  return (
+                    <button
+                      key={tpl.key}
+                      type="button"
+                      className="preset-chip"
+                      aria-pressed={on}
+                      onClick={() => setTableForm({ ...tableForm, title: tr(tpl.titleKey), table_type: tpl.table_type, period: tpl.period })}
+                    >
+                      {tr(tpl.titleKey)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div className="form-grid two">
               <Field label={tr("tableName")} className="span-2"><input value={tableForm.title} onChange={(e) => setTableForm({ ...tableForm, title: e.target.value })} /></Field>
               <Field label={tr("sectionOptional")}>
@@ -1663,6 +1698,25 @@ export default function App() {
             </button>
           </div>
         ) : null}
+        <div className="preset-block" style={{ marginBottom: 13 }}>
+          <span className="preset-label">{tr("quickPicks")}</span>
+          <div className="preset-row">
+            {(quick.type === "todo" ? TASK_PRESETS : REMINDER_PRESETS).map((key) => {
+              const label = tr(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="preset-chip"
+                  aria-pressed={quick.title === label}
+                  onClick={() => setQuick({ ...quick, title: label, ...(quick.type === "reminder" && !quick.time ? { time: defaultReminderTime(quick.date) } : null) })}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div className="form-grid">
           <Field label={quick.type === "todo" ? tr("title") : tr("body")}>
             <input
@@ -1684,6 +1738,22 @@ export default function App() {
             <Field label={tr("whenTime")}>
               <input type="time" value={quick.time} onChange={(e) => setQuick({ ...quick, time: e.target.value })} />
             </Field>
+          </div>
+          <div className="preset-block">
+            <span className="preset-label">{tr("quickTimes")}</span>
+            <div className="preset-row">
+              {TIME_PRESETS.map((tp) => (
+                <button
+                  key={tp.key}
+                  type="button"
+                  className="preset-chip time"
+                  aria-pressed={quick.time === tp.time}
+                  onClick={() => setQuick({ ...quick, time: tp.time })}
+                >
+                  <Icon name="clock" size={14} />{tr(tp.key)} · {n(tp.time)}
+                </button>
+              ))}
+            </div>
           </div>
           {quick.type === "todo" && !editingTodoHasTime ? (
             <p className="sheet-note" style={{ marginTop: -4 }}>{tr("noTimeHint")}</p>

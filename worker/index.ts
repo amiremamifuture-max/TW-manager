@@ -1360,7 +1360,12 @@ function serveAsset(pathname: string, method: string): Response | null {
   if (!asset) return null;
   const headers: Record<string, string> = {
     "content-type": asset.type,
-    "cache-control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+    // Hashed assets never change; fonts are stable and worth caching so repeat opens skip re-downloading ~200 KB.
+    "cache-control": pathname.startsWith("/assets/")
+      ? "public, max-age=31536000, immutable"
+      : pathname.startsWith("/fonts/")
+        ? "public, max-age=604800"
+        : "no-cache",
   };
   if (asset.encoding === "base64") {
     const bin = atob(asset.body);

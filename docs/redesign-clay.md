@@ -33,6 +33,22 @@ The live Mini App is the Worker `tw-manager` at `https://tw-manager.deepforge202
 - Deploy: `npm run worker:deploy` (build → embed → `wrangler deploy`). Secrets `BOT_TOKEN` and `WEBHOOK_SECRET` live in Cloudflare (`wrangler secret put`), `APP_URL` is a var in `wrangler.jsonc`.
 - D1: `migrations/0003_worker_full.sql` adds `users.notifications_enabled`, `users.supporter_badge` and replaces the old `reminders` table with the full schema (recurrence, timezone, status, group/target, attempts, last_error, last_sent_at).
 
+## Performance pass & planning presets
+
+Performance (the clay look was repainting too much on phones):
+
+- Clay shadow recipes (`--clay-*`) reduced from 4 layers / 30px blur to 3 layers / 18px blur (and smaller for the `-sm` variants) — same puffy look, much cheaper rasterisation.
+- Removed `backdrop-filter: blur()` from the fixed dock and the sheet overlay (solid 97% backgrounds instead), removed `background-attachment: fixed` and the third body gradient, removed `drop-shadow()` filters on the ring/line charts.
+- Fonts converted TTF → WOFF2 (~120 KiB → ~50 KiB each, 492 KB → 203 KB total) with `fonttools`; `index.html` preloads Regular + Bold; the Worker serves `/fonts/*` with a 1-week cache and hashed `/assets/*` immutable.
+- First load now fetches `/api/me` and the five lists in one `Promise.all` round-trip instead of `me` first and lists second.
+
+Planning presets (one-tap options in the quick-add sheet + table drawer; all bilingual, `en`/`fa` keys in `i18n.ts`):
+
+- Quick-add sheet: 8 "ready option" chips for a task (`presetMeeting`, `presetDeepWork`, `presetReview`, `presetFollowUp`, `presetExercise`, `presetStudy`, `presetShopping`, `presetRest`) and 8 for a reminder (`presetStandup`, `presetMedicine`, `presetWater`, `presetLunch`, `presetBill`, `presetCallFamily`, `presetReport`, `presetSleep`) — tapping fills the title (a reminder also gets the default time if empty).
+- Time chips (`timeMorning` 09:00, `timeNoon` 12:00, `timeAfternoon` 15:00, `timeEvening` 18:00, `timeNight` 21:00) set the time field in one tap.
+- "New table" drawer: ready templates (`tplHabitsTitle` daily habits, `tplTasksTitle` weekly tasks, `tplGoalsTitle` monthly goals, `tplSwotTitle` SWOT review) fill title + type + period.
+- Styles: `.preset-block`, `.preset-label`, `.preset-row`, `.preset-chip` (+ `.preset-chip.time`, `aria-pressed` active state).
+
 ## Build / verify
 
 ```powershell
