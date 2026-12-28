@@ -76,6 +76,15 @@ Planning presets (one-tap options in the quick-add sheet + table drawer; all bil
 - New icons `chevronDown` / `chevronUp`; new i18n keys `emptyHours`, `emptyDayTitle`, `emptyDayHint` (en + fa).
 - Styles: `.tl-rule`, `.tl-gap`, `.tl-empty*`, `.blk-tick`, `.tl-block.has-tick`.
 
+## Progress bar grain + first-run starter task
+
+- **Today progress bar** (`.day-progress`): thicker clay track (20 px, 4 px inner padding, inset clay shadow). The fill is a 5-stop candy gradient (violet → lilac → mint → butter → rose) with a tiled SVG `feTurbulence` grain layer blended in `overlay` mode (`background-blend-mode`) so it reads as textured "clay", plus a slow sheen sweep (`i::after`, transform-only, disabled under `prefers-reduced-motion`). Width still animates over 0.55 s when tasks are ticked.
+- **First-run starter task**: when onboarding finishes (`saveSettings(..., markOnboarded=true)` → `seedTutorialTask`), the app creates one todo via the API, guarded by `localStorage.twm_tutorial_v1`:
+  - title `tutorialTitle`, notes `tutorialNotes` (tap to edit / tick to finish / + to add your own) in the language chosen in onboarding;
+  - scheduled at 09:00 if it's before 09:00, else the next full hour (before 21:00), else 09:00 tomorrow — always inside the visible 07:00–23:00 window;
+  - appended to the timeline, a toast `tutorialAdded` confirms, and failures are swallowed so onboarding never blocks.
+  - The onboarding screen shows `tutorialIntro` under the Start button: "We'll add a small starter task so you can learn by doing."
+
 ## Build / verify
 
 ```powershell

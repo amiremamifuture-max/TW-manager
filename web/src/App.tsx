@@ -434,7 +434,33 @@ export default function App() {
       if (markOnboarded) {
         writeStore("twm_onboarded", "1");
         setOnboarding(false);
+        await seedTutorialTask(merged.language || lang);
       }
+    }
+  }
+
+  /** First run: drop one friendly starter task on today's timeline so a new customer learns by doing. */
+  async function seedTutorialTask(forLang: Lang) {
+    if (readStore("twm_tutorial_v1") === "1") return;
+    try {
+      const n0 = new Date();
+      const at = (dayOffset: number, hour: number) => new Date(n0.getFullYear(), n0.getMonth(), n0.getDate() + dayOffset, hour, 0, 0, 0);
+      let due: Date;
+      if (n0.getHours() < 9) due = at(0, 9);
+      else if (n0.getHours() < 21) due = at(0, n0.getHours() + 1);
+      else due = at(1, 9);
+      const created = await api.createTodo({
+        title: t(forLang, "tutorialTitle"),
+        notes: t(forLang, "tutorialNotes"),
+        due_at: due.toISOString(),
+        priority: "medium",
+        status: "open",
+      });
+      setTodos((v) => [...v, created]);
+      writeStore("twm_tutorial_v1", "1");
+      setNotice({ kind: "ok", text: t(forLang, "tutorialAdded") });
+    } catch {
+      /* the app is fully usable without the starter task */
     }
   }
 
@@ -939,6 +965,7 @@ export default function App() {
       <Button block onClick={() => void saveSettings(undefined, true)} disabled={busy === "settings"}>
         {busy === "settings" ? tr("loading") : tr("start")}
       </Button>
+      <p className="sheet-note" style={{ textAlign: "center", marginTop: -6 }}>{tr("tutorialIntro")}</p>
     </div>
   );
 
