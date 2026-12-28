@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type TouchEvent as ReactTouchEvent } from "react";
 import { api } from "./api";
-import { Badge, Button, Card, DonutChart, Drawer, Empty, ErrorBox, Field, IconButton, LineChart, SectionTitle, Spinner } from "./components";
+import { AppSkeleton, Badge, Button, Card, DonutChart, Drawer, Empty, ErrorBox, Field, IconButton, LineChart, SectionTitle } from "./components";
 import {
   addDays, dayLabel, dayNumber, isSameDay, minutesOfDay, minutesToClock, monthCells, monthOf, monthTitle,
   relativeDayLabel, shiftMonth, startOfDay, startOfWeek, weekDates, weekRangeLabel, weekStartsOnFor, weekdayLong, weekdayShort,
@@ -862,7 +862,9 @@ export default function App() {
   if (loading) {
     return (
       <div className="app">
-        <div className="app-col" style={{ paddingTop: 110 }}><Spinner label={t(settingsDraft.language, "loading")} /></div>
+        <div className="app-col app-main">
+          <AppSkeleton label={t(settingsDraft.language, "loading")} />
+        </div>
       </div>
     );
   }
@@ -1355,7 +1357,7 @@ export default function App() {
           <Drawer title={tr("newTable")} icon="plus">
             <div className="preset-block">
               <span className="preset-label">{tr("readyTemplates")}</span>
-              <div className="preset-row">
+              <div className="preset-row scroll">
                 {TABLE_TEMPLATES.map((tpl) => {
                   const on = tableForm.title === tr(tpl.titleKey) && tableForm.table_type === tpl.table_type && tableForm.period === tpl.period;
                   return (
@@ -1954,7 +1956,7 @@ export default function App() {
         ) : null}
         <div className="preset-block" style={{ marginBottom: 13 }}>
           <span className="preset-label">{tr("quickPicks")}</span>
-          <div className="preset-row">
+          <div className="preset-row scroll">
             {(quick.type === "todo" ? TASK_PRESETS : REMINDER_PRESETS).map((key) => {
               const label = tr(key);
               return (
@@ -2014,7 +2016,7 @@ export default function App() {
           </div>
           <div className="preset-block">
             <span className="preset-label">{tr("quickTimes")}</span>
-            <div className="preset-row">
+            <div className="preset-row scroll">
               {TIME_PRESETS.map((tp) => (
                 <button
                   key={tp.key}

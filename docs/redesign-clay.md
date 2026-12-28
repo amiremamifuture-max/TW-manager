@@ -93,6 +93,12 @@ Planning presets (one-tap options in the quick-add sheet + table drawer; all bil
 - **Python parity**: `models.Todo.notified_at`, `scheduler.deliver_due()` sends the same due-task message (respecting `notifications_enabled`), `bot` handles `todo:done:*`, `backend i18n` has `time_to_do`. Local preview DBs were altered with the new column.
 - Test hook: `Env.TG_API_BASE` (optional) overrides the Bot API origin; used with a local mock server to verify the cron flow without touching real Telegram.
 
+## Rolling preset rows + app-shaped loading skeleton
+
+- **Rolling (single-line) preset rows**: `className="preset-row scroll"` is used for the quick-pick chips, the quick-time chips in the quick-add sheet and the ready templates in the new-table drawer. CSS: `flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; overscroll-behavior-x: contain;` hidden scrollbar, edge fade mask (34 px, `mask-image` + `-webkit-mask-image`), chips `flex: none; scroll-snap-align: start`. 8 pick chips now occupy one 49 px row (scrollWidth 665 vs client 366) instead of 3 wrapped rows; the Today/Tomorrow pair stays as two inline chips.
+- **Pre-JS boot splash** (`index.html`): the old centred spinner mark is replaced by a static skeleton shaped like the app — topbar (brand mark + two text lines + two round actions), heading + chip, 3-part segmented control (active violet), a clay timeline card with 5 hour rules + 4 coloured blocks (violet / rose / butter / soft) + a rose "now" line, and a 4-slot dock; sheen animation on blocks (disabled for `prefers-reduced-motion`), light + dark via `prefers-color-scheme`.
+- **React loading state** (`AppSkeleton` in `components.tsx`, used while `/api/*` loads): same layout with the real theme tokens — `.skel-mark`, `.skel-seg` (active violet), `.skel-tl` with `.skel-hour` rules, `.skel-block` (violet/rose/butter/soft with staggered `.shimmer`), `.skel-now`, `.dock.skel-dock`; `sr-only role="status"` keeps the loading label for screen readers.
+
 ## Build / verify
 
 ```powershell

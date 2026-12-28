@@ -110,6 +110,65 @@ export function Spinner(props: { label: string }) {
   );
 }
 
+/**
+ * Loading state shaped like the real app: topbar, title, segmented control,
+ * a clay day-timeline with coloured blocks and the dock. Shimmer instead of a bare spinner.
+ */
+export function AppSkeleton(props: { label: string }) {
+  return (
+    <>
+      <span className="sr-only" role="status" aria-live="polite">{props.label}</span>
+      <div className="skel-app" aria-hidden="true">
+        <div className="topbar">
+          <div className="brand">
+            <span className="skel skel-mark" />
+            <span className="skel-col">
+              <span className="skel skel-line" style={{ width: 104 }} />
+              <span className="skel skel-line" style={{ width: 62, height: 9 }} />
+            </span>
+          </div>
+          <div className="top-actions">
+            <span className="skel skel-round" />
+            <span className="skel skel-round" />
+          </div>
+        </div>
+        <div className="skel-head">
+          <span className="skel skel-title" />
+          <span className="skel skel-chip" />
+        </div>
+        <span className="skel skel-sub" />
+        <span className="skel skel-progress" />
+        <div className="seg seg-wrap skel-seg">
+          <span className="skel skel-seg-on" />
+          <span className="skel skel-seg-off" />
+          <span className="skel skel-seg-off" />
+        </div>
+        <div className="card skel-board">
+          <div className="skel-tl">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <span key={i} className="skel-hour" style={{ top: 16 + i * 66 }}>
+                <i className="skel skel-line" style={{ width: 26, height: 8 }} />
+                <b className="skel-rule" />
+              </span>
+            ))}
+            <span className="skel-block skel-violet shimmer" style={{ top: 34, insetInlineStart: "24%", width: "66%" }} />
+            <span className="skel-block skel-rose shimmer" style={{ top: 104, insetInlineStart: "24%", width: "38%" }} />
+            <span className="skel-block skel-butter shimmer" style={{ top: 176, insetInlineStart: "38%", width: "52%" }} />
+            <span className="skel-block skel-soft shimmer" style={{ top: 248, insetInlineStart: "24%", width: "48%" }} />
+            <span className="skel-now" style={{ top: 150 }} />
+          </div>
+        </div>
+      </div>
+      <div className="dock skel-dock" aria-hidden="true">
+        <span className="skel skel-dock-on" />
+        <span className="skel" />
+        <span className="skel" />
+        <span className="skel" />
+      </div>
+    </>
+  );
+}
+
 export function ErrorBox(props: { message: string; retryLabel: string; onRetry: () => void }) {
   return (
     <div className="card error-box">

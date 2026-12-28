@@ -1206,3 +1206,64 @@ html[data-theme="dark"] .tl-block.done .blk-tick.on { color: var(--violet); }
 .notify-row input[type="checkbox"]:checked::after { inset-inline-start: calc(100% - 30px); background: #ffffff; }
 .notify-row input[type="checkbox"]:disabled { opacity: 0.6; cursor: wait; }
 html[data-theme="dark"] .notify-row input[type="checkbox"]:checked::after { background: var(--surface); }
+/* ==========================================================================
+   Rolling preset rows: one swipeable line instead of wrapped rows (saves sheet height)
+   ========================================================================== */
+.preset-row.scroll {
+  flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity; scrollbar-width: none;
+  padding: 4px 8px 7px; margin-inline: -8px;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 34px, #000 calc(100% - 34px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 34px, #000 calc(100% - 34px), transparent 100%);
+}
+.preset-row.scroll::-webkit-scrollbar { display: none; }
+.preset-row.scroll .preset-chip { scroll-snap-align: start; flex: none; }
+
+/* ==========================================================================
+   App-shaped loading skeleton (topbar, title, timeline with clay blocks, dock)
+   ========================================================================== */
+.skel { position: relative; display: block; overflow: hidden; background: var(--surface-2); border-radius: 12px; box-shadow: var(--clay-inset); }
+.skel::after {
+  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, 0.5) 50%, transparent 75%);
+  animation: skel-sheen 1.3s ease-in-out infinite;
+}
+html[data-theme="dark"] .skel::after, html.dark .skel::after { background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, 0.14) 50%, transparent 75%); }
+@keyframes skel-sheen { to { transform: translateX(100%); } }
+.skel-mark { width: 42px; height: 42px; border-radius: 15px; flex: none; background: var(--violet-grad); box-shadow: var(--clay-raised-sm); }
+.skel-col { display: grid; gap: 6px; }
+.skel-line { height: 11px; border-radius: 99px; }
+.skel-round { width: 46px; height: 46px; border-radius: 50%; box-shadow: var(--clay-card-sm); }
+.skel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.skel-title { width: 128px; height: 30px; border-radius: 14px; background: var(--surface-3); }
+.skel-chip { width: 86px; height: 26px; border-radius: 99px; }
+.skel-sub { width: 112px; height: 11px; margin-top: 10px; }
+.skel-progress { height: 20px; border-radius: 99px; margin-top: 14px; }
+.skel-seg { margin-top: 14px; }
+.skel-seg > span { height: 40px; border-radius: 15px; }
+.skel-seg .skel-seg-on { background: var(--violet-grad); box-shadow: var(--clay-raised-sm); }
+.skel-seg .skel-seg-on::after { background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, 0.35) 50%, transparent 75%); }
+.skel-seg .skel-seg-off { background: transparent; box-shadow: none; }
+.skel-seg .skel-seg-off::after { display: none; }
+.skel-board { margin-top: 14px; padding: 16px 14px 14px; }
+.skel-tl { position: relative; height: 336px; }
+.skel-hour { position: absolute; inset-inline: 0; display: flex; align-items: center; gap: 8px; }
+.skel-rule { flex: 1; height: 2px; border-radius: 2px; background: var(--tl-line); }
+.skel-block { position: absolute; height: 46px; border-radius: 18px; overflow: hidden; }
+.skel-violet { background: var(--violet-grad); }
+.skel-rose { background: var(--rose-grad); height: 42px; }
+.skel-butter { background: var(--butter-grad); height: 42px; }
+.skel-soft { background: var(--surface-3); }
+.shimmer { position: relative; overflow: hidden; }
+.shimmer::after {
+  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, 0.42) 50%, transparent 75%);
+  animation: skel-sheen 1.3s ease-in-out infinite;
+}
+.skel-rose::after { animation-delay: 0.15s; }
+.skel-butter::after { animation-delay: 0.3s; }
+.skel-soft::after { animation-delay: 0.45s; }
+.skel-now { position: absolute; inset-inline-start: 42px; inset-inline-end: 0; height: 2px; border-radius: 2px; background: var(--rose-marker); opacity: 0.75; }
+.skel-dock { pointer-events: none; }
+.skel-dock > span { height: 58px; border-radius: 25px; }
+.skel-dock .skel-dock-on { background: var(--violet-grad); box-shadow: var(--clay-raised-sm); }

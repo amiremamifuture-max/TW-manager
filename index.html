@@ -11,23 +11,81 @@
     <link rel="preload" href="/fonts/Vazirmatn-Bold.woff2" as="font" type="font/woff2" crossorigin />
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
-      /* First paint while the bundle loads — inside Telegram's webview a blank page looks broken. */
+      /* First paint while the bundle loads: a skeleton shaped like the Mini App itself
+         (topbar, title, day timeline with clay blocks, dock) instead of a blank page. */
       html, body { margin: 0; min-height: 100%; background: #eef1ff; }
-      #boot { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; text-align: center;
-        font: 600 14px/1.7 "Vazirmatn", "Segoe UI", Tahoma, sans-serif; color: #5c5a80; }
-      #boot i { display: block; width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 17px;
-        background: linear-gradient(145deg, #6f5fea, #5442cf);
-        box-shadow: 6px 8px 14px rgba(86, 70, 214, 0.34), inset 3px 4px 7px rgba(255, 255, 255, 0.45), inset -4px -5px 8px rgba(46, 32, 140, 0.34);
-        animation: boot-pulse 1.1s ease-in-out infinite alternate; }
-      @keyframes boot-pulse { from { transform: translateY(0) scale(1); } to { transform: translateY(-5px) scale(1.05); } }
-      @media (prefers-color-scheme: dark) { html, body { background: #171532; } #boot { color: #a8a4d0; } }
-      @media (prefers-reduced-motion: reduce) { #boot i { animation: none; } }
+      #boot { --s2: #e8ebfb; --s3: #dbdff5; --sheen: rgba(255, 255, 255, 0.55);
+        --violet: linear-gradient(150deg, #6f5fea, #5442cf); --rose: linear-gradient(150deg, #c94566, #ae3456); --butter: linear-gradient(150deg, #ffd47e, #f0a233);
+        max-width: 560px; margin: 0 auto; padding: calc(10px + env(safe-area-inset-top)) 16px 120px; box-sizing: border-box;
+        font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif; }
+      #boot * { box-sizing: border-box; }
+      .b-top { display: flex; align-items: center; justify-content: space-between; min-height: 58px; }
+      .b-brand { display: flex; align-items: center; gap: 10px; }
+      .b-mark { width: 42px; height: 42px; border-radius: 15px; background: var(--violet); box-shadow: 0 4px 10px rgba(86, 70, 214, 0.3); display: block; position: relative; overflow: hidden; }
+      .b-lines { display: grid; gap: 6px; }
+      .b-lines b, .b-title, .b-chip, .b-sub { display: block; height: 11px; border-radius: 99px; background: var(--s2); position: relative; overflow: hidden; }
+      .b-acts { display: flex; gap: 10px; }
+      .b-acts i { width: 46px; height: 46px; border-radius: 50%; background: var(--s2); display: block; }
+      .b-head { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+      .b-title { width: 128px; height: 30px; border-radius: 14px; background: var(--s3); }
+      .b-chip { width: 86px; height: 26px; }
+      .b-sub { width: 112px; margin-top: 10px; }
+      .b-seg { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-top: 16px; padding: 5px; border-radius: 22px; background: var(--s2); }
+      .b-seg i { height: 40px; border-radius: 15px; display: block; position: relative; overflow: hidden; }
+      .b-seg i:first-child { background: var(--violet); }
+      .b-card { margin-top: 14px; padding: 16px 14px; border-radius: 30px; background: linear-gradient(150deg, #ffffff, #eaedfc); box-shadow: 0 8px 18px rgba(146, 148, 206, 0.35); }
+      .b-tl { position: relative; height: 330px; }
+      .b-rule { position: absolute; inset-inline: 0; height: 2px; border-radius: 2px; background: rgba(108, 92, 231, 0.12); display: block; }
+      .b-block { position: absolute; height: 46px; border-radius: 18px; overflow: hidden; box-shadow: 0 4px 9px rgba(86, 70, 214, 0.28); display: block; }
+      .b-block::after, .b-mark::after, .b-title::after, .b-chip::after, .b-seg i::after {
+        content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+        background: linear-gradient(100deg, transparent 25%, var(--sheen) 50%, transparent 75%); animation: bs 1.3s ease-in-out infinite; }
+      .b-violet { background: var(--violet); }
+      .b-rose { background: var(--rose); height: 42px; }
+      .b-butter { background: var(--butter); height: 42px; }
+      .b-soft { background: var(--s3); height: 42px; box-shadow: none; }
+      .b-rose::after { animation-delay: 0.15s; }
+      .b-butter::after { animation-delay: 0.3s; }
+      .b-soft::after { animation-delay: 0.45s; }
+      .b-now { position: absolute; inset-inline: 0; height: 2px; background: #ff6b81; opacity: 0.75; border-radius: 2px; display: block; }
+      .b-dock { position: fixed; bottom: calc(14px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(calc(100% - 28px), 524px);
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 8px; border-radius: 34px; background: rgba(247, 248, 255, 0.97); box-shadow: 0 10px 22px rgba(40, 30, 120, 0.18); }
+      .b-dock i { height: 58px; border-radius: 25px; background: var(--s2); display: block; }
+      .b-dock i:first-child { background: var(--violet); }
+      .b-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      @keyframes bs { to { transform: translateX(100%); } }
+      @media (prefers-color-scheme: dark) {
+        html, body { background: #171532; }
+        #boot { --s2: #2b2853; --s3: #353168; --sheen: rgba(255, 255, 255, 0.16); }
+        .b-card { background: linear-gradient(150deg, #2e2b5c, #221f46); box-shadow: 0 8px 18px rgba(5, 3, 22, 0.5); }
+        .b-rule { background: rgba(180, 170, 255, 0.12); }
+        .b-dock { background: rgba(36, 33, 72, 0.97); }
+      }
+      @media (prefers-reduced-motion: reduce) { .b-block::after, .b-mark::after, .b-title::after, .b-chip::after, .b-seg i::after { animation: none; opacity: 0; } }
     </style>
   </head>
   <body>
     <div id="root">
       <div id="boot" role="status" aria-live="polite">
-        <div><i></i>در حال بارگذاری… · Loading…</div>
+        <div class="b-top">
+          <div class="b-brand"><i class="b-mark"></i><div class="b-lines"><b style="width:104px"></b><b style="width:62px;height:9px"></b></div></div>
+          <div class="b-acts"><i></i><i></i></div>
+        </div>
+        <div class="b-head"><b class="b-title"></b><b class="b-chip"></b></div>
+        <b class="b-sub"></b>
+        <div class="b-seg"><i></i><i></i><i></i></div>
+        <div class="b-card">
+          <div class="b-tl">
+            <i class="b-rule" style="top:16px"></i><i class="b-rule" style="top:82px"></i><i class="b-rule" style="top:148px"></i><i class="b-rule" style="top:214px"></i><i class="b-rule" style="top:280px"></i>
+            <span class="b-block b-violet" style="top:34px;inset-inline-start:24%;width:66%"></span>
+            <span class="b-block b-rose" style="top:104px;inset-inline-start:24%;width:38%"></span>
+            <span class="b-block b-butter" style="top:176px;inset-inline-start:38%;width:52%"></span>
+            <span class="b-block b-soft" style="top:248px;inset-inline-start:24%;width:48%"></span>
+            <i class="b-now" style="top:140px"></i>
+          </div>
+        </div>
+        <div class="b-dock"><i></i><i></i><i></i><i></i></div>
+        <span class="b-sr">در حال بارگذاری… · Loading…</span>
       </div>
     </div>
     <noscript>Please enable JavaScript to use the app. · برای اجرای برنامه جاوااسکریپت را فعال کنید.</noscript>
