@@ -23,6 +23,7 @@ STRINGS = {
         "open_in_app": "Open in app",
         "done": "Done",
         "snooze": "Snooze 10 min",
+        "time_to_do": "It's time to do this.",
     },
     "fa": {
         "choose_language": "زبان خود را انتخاب کنید / Choose your language",
@@ -46,6 +47,7 @@ STRINGS = {
         "open_in_app": "باز کردن در برنامه",
         "done": "انجام شد",
         "snooze": "۱۰ دقیقه تعویق",
+        "time_to_do": "وقت انجام این کار است.",
     },
 }
 

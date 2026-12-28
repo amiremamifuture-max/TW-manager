@@ -85,6 +85,14 @@ Planning presets (one-tap options in the quick-add sheet + table drawer; all bil
   - appended to the timeline, a toast `tutorialAdded` confirms, and failures are swallowed so onboarding never blocks.
   - The onboarding screen shows `tutorialIntro` under the Start button: "We'll add a small starter task so you can learn by doing."
 
+## Bot-chat notifications for due tasks + bold toggle
+
+- **Due tasks now ping the bot chat**: the cron (now every minute, `* * * * *` in `wrangler.jsonc`) runs `deliverTodos()` before `deliverReminders()`. Open todos whose `due_at <= now` and `notified_at IS NULL` get one Telegram message to the owner: `⏰ HH:MM — <title>` + "It's time to do this." / «وقت انجام این کار است.» with inline buttons **✅ Done** (`todo:done:<id>`, marks the task done from the chat and edits the message) and **Open app** (web_app button to `APP_URL`). `todos.notified_at` (migration `0004_todo_notify.sql`) prevents duplicates; failures leave it NULL so the next minute retries.
+- **Chat notification preference**: `users.notifications_enabled` now gates both reminders and tasks. When off, nothing is sent — reminders advance / mark handled silently and due tasks get `notified_at` stamped so they never flood later when re-enabled. Reminder/todo messages, buttons and Done/Snooze replies are localized from `users.language` (en/fa).
+- **Bold visible checkbox**: a clay `.notify-row` (46px bell badge that turns violet when on, bold 900-weight title «اعلان در چت ربات / Bot chat notifications», hint, 58×34 toggle switch with `inset-inline-start` knob so it mirrors in RTL, violet ring when on). Placed at the top of the **Reminders tab** (one-tap, saves immediately via `PATCH /api/settings`, optimistic with rollback, toast on/off) and in the **Settings sheet** (draft + Save). The settings sheet theme swatches now use the clay `THEME_SWATCH` colors too.
+- **Python parity**: `models.Todo.notified_at`, `scheduler.deliver_due()` sends the same due-task message (respecting `notifications_enabled`), `bot` handles `todo:done:*`, `backend i18n` has `time_to_do`. Local preview DBs were altered with the new column.
+- Test hook: `Env.TG_API_BASE` (optional) overrides the Bot API origin; used with a local mock server to verify the cron flow without touching real Telegram.
+
 ## Build / verify
 
 ```powershell

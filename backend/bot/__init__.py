@@ -177,6 +177,27 @@ async def reminder_action(callback: CallbackQuery, bot: Bot):
         await callback.answer()
 
 
+@dp.callback_query(lambda c: c.data and c.data.startswith("todo:"))
+async def todo_action(callback: CallbackQuery):
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3 or parts[1] != "done":
+        await callback.answer(); return
+    try:
+        todo_id = int(parts[2])
+    except ValueError:
+        await callback.answer("Invalid", show_alert=True); return
+    async with SessionLocal() as db:
+        todo = await db.get(Todo, todo_id)
+        user, _ = await ensure_user(db, callback.from_user)
+        lang = lang_of(user)
+        if not todo or todo.user_id != callback.from_user.id:
+            await callback.answer(t(lang, "not_found"), show_alert=True); return
+        todo.status = "done"
+        await db.commit()
+        await callback.message.edit_text(f"✅ {todo.title} — {t(lang, 'reminder_done')}")
+    await callback.answer()
+
+
 @dp.pre_checkout_query()
 async def pre_checkout(query: PreCheckoutQuery):
     # Only approve invoices this bot created for a support payment in Stars.

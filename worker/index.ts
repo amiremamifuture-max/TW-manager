@@ -9,6 +9,8 @@ export interface Env {
   WEBHOOK_SECRET: string;
   BOT_USERNAME?: string;
   ADMIN_USER_IDS?: string;
+  /** Test-only override of the Bot API origin (defaults to https://api.telegram.org). */
+  TG_API_BASE?: string;
 }
 
 type TgUser = { id: number; first_name?: string; username?: string; language_code?: string };
@@ -680,7 +682,8 @@ function parseEntryInput(body: Dict): { name: string; weight: string; score: str
 /* ------------------------------------------------------------------ Telegram bot helpers (webhook) */
 
 async function tgApi(env: Env, method: string, body: Dict): Promise<Dict> {
-  const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+  const base = (env.TG_API_BASE || "https://api.telegram.org").replace(/\/+$/, "");
+  const res = await fetch(`${base}/bot${env.BOT_TOKEN}/${method}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   return (await res.json().catch(() => ({}))) as Dict;
@@ -787,13 +790,28 @@ async function handleUpdate(update: Dict, env: Env): Promise<void> {
         const allowed = r && (r.user_id === callback.from.id || r.target_user_id === callback.from.id ||
           (r.group_id && r.target_user_id == null && (await getGroupRole(env, r.group_id, callback.from.id))));
         if (r && allowed) {
+          const cu = await dbFirst<Dict>(env, "SELECT language FROM users WHERE id = ?", callback.from.id);
+          const L = botLabels((cu && cu.language) || "en");
           if (action === "done") {
             await dbRun(env, "UPDATE reminders SET status = 'done' WHERE id = ?", id);
-            await tgApi(env, "editMessageText", { chat_id: callback.message.chat.id, message_id: callback.message.message_id, text: "Reminder marked as done." });
+            await tgApi(env, "editMessageText", { chat_id: callback.message.chat.id, message_id: callback.message.message_id, text: `✅ ${r.text} — ${L.reminderDone}` });
           } else if (action === "snooze") {
             await dbRun(env, "UPDATE reminders SET due_at = ?, status = 'scheduled' WHERE id = ?", new Date(Date.now() + 10 * 60000).toISOString(), id);
-            await tgApi(env, "editMessageText", { chat_id: callback.message.chat.id, message_id: callback.message.message_id, text: "Reminder snoozed for 10 minutes." });
+            await tgApi(env, "editMessageText", { chat_id: callback.message.chat.id, message_id: callback.message.message_id, text: L.snoozed });
           }
+        }
+      }
+    } else if (data.startsWith("todo:")) {
+      // "✅ Done" button on a task reminder: mark the task done from the chat.
+      const [, action, rawId] = data.split(":");
+      const id = Number(rawId);
+      if (action === "done" && Number.isInteger(id)) {
+        const t = await dbFirst<Dict>(env, "SELECT * FROM todos WHERE id = ?", id);
+        if (t && t.user_id === callback.from.id) {
+          await dbRun(env, "UPDATE todos SET status = 'done' WHERE id = ?", id);
+          const cu = await dbFirst<Dict>(env, "SELECT language FROM users WHERE id = ?", callback.from.id);
+          const L = botLabels((cu && cu.language) || "en");
+          await tgApi(env, "editMessageText", { chat_id: callback.message.chat.id, message_id: callback.message.message_id, text: `✅ ${t.title} — ${L.todoDone}` });
         }
       }
     }
@@ -810,23 +828,61 @@ async function handleUpdate(update: Dict, env: Env): Promise<void> {
   }
 }
 
+/** Localized wording for the messages the bot sends in the chat. */
+function botLabels(lang: string) {
+  const fa = lang === "fa";
+  return {
+    done: fa ? "✅ انجام شد" : "✅ Done",
+    snooze: fa ? "۱۰ دقیقه بعد" : "Snooze 10m",
+    open: fa ? "باز کردن برنامه" : "Open app",
+    todoLead: fa ? "وقت انجام این کار است." : "It's time to do this.",
+    todoDone: fa ? "انجام شد" : "Done",
+    reminderDone: fa ? "یادآور انجام شد." : "Reminder marked as done.",
+    snoozed: fa ? "۱۰ دقیقهٔ دیگر یادآوری می‌شود." : "Reminder snoozed for 10 minutes.",
+  };
+}
+
+type NotifyUser = { id: number; language?: string | null; timezone?: string | null; notifications_enabled?: number | boolean | null };
+
+function chatEnabled(u: NotifyUser | null | undefined): boolean {
+  if (!u) return true;
+  return !(u.notifications_enabled === 0 || u.notifications_enabled === false);
+}
+
+function localTime(iso: string, timezone?: string | null): string {
+  try {
+    return new Date(iso).toLocaleTimeString("en-GB", { timeZone: timezone || "UTC", hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+function openAppRow(env: Env, lang: string): Dict[][] {
+  const url = env.APP_URL || "";
+  if (!url.startsWith("https://")) return [];
+  return [[{ text: botLabels(lang).open, web_app: { url } }]];
+}
+
 async function deliverReminders(env: Env): Promise<void> {
   if (!env.BOT_TOKEN) return;
   const now = nowIso();
   const due = await dbAll<Dict>(env, "SELECT * FROM reminders WHERE status = 'scheduled' AND due_at <= ? ORDER BY due_at LIMIT 100", now);
   for (const r of due) {
     const chatId = r.target_user_id ?? r.user_id;
+    const recipient = await dbFirst<NotifyUser>(env, "SELECT id, language, timezone, notifications_enabled FROM users WHERE id = ?", chatId);
+    if (!chatEnabled(recipient)) {
+      // Chat notifications are switched off for this user: advance the schedule silently.
+      const next = nextDue(r.due_at, r.recurrence || "once");
+      if (next) await dbRun(env, "UPDATE reminders SET due_at = ?, last_sent_at = ?, attempts = 0, last_error = '' WHERE id = ?", next, now, r.id);
+      else await dbRun(env, "UPDATE reminders SET status = 'sent', last_sent_at = ?, last_error = '' WHERE id = ?", now, r.id);
+      continue;
+    }
+    const L = botLabels(recipient?.language || "en");
     try {
-      const locale = r.timezone || "UTC";
-      let text = r.text;
-      try {
-        const time = new Date(r.due_at).toLocaleTimeString("en-GB", { timeZone: locale, hour: "2-digit", minute: "2-digit" });
-        text = `⏰ ${time} — ${r.text}`;
-      } catch { /* invalid timezone: send plain text */ }
-      const sent = await tgApi(env, "sendMessage", {
-        chat_id: chatId, text,
-        reply_markup: { inline_keyboard: [[{ text: "Done", callback_data: `reminder:done:${r.id}` }, { text: "Snooze 10m", callback_data: `reminder:snooze:${r.id}` }]] },
-      });
+      const time = localTime(r.due_at, r.timezone || recipient?.timezone);
+      const text = `⏰ ${time ? `${time} — ` : ""}${r.text}`;
+      const keyboard: Dict[][] = [[{ text: L.done, callback_data: `reminder:done:${r.id}` }, { text: L.snooze, callback_data: `reminder:snooze:${r.id}` }], ...openAppRow(env, recipient?.language || "en")];
+      const sent = await tgApi(env, "sendMessage", { chat_id: chatId, text, reply_markup: { inline_keyboard: keyboard } });
       if (!sent.ok) throw new Error(sent.description || "Telegram sendMessage failed");
       const next = nextDue(r.due_at, r.recurrence || "once");
       if (next) await dbRun(env, "UPDATE reminders SET due_at = ?, last_sent_at = ?, attempts = 0, last_error = '' WHERE id = ?", next, now, r.id);
@@ -834,6 +890,41 @@ async function deliverReminders(env: Env): Promise<void> {
     } catch (e) {
       const attempts = Number(r.attempts || 0) + 1;
       await dbRun(env, "UPDATE reminders SET attempts = ?, last_error = ?, status = ? WHERE id = ?", attempts, e instanceof Error ? e.message : String(e), attempts >= 5 ? "failed" : "scheduled", r.id);
+    }
+  }
+}
+
+/** When a task's time arrives, send the owner a bot-chat message with a Done button. */
+async function deliverTodos(env: Env): Promise<void> {
+  if (!env.BOT_TOKEN) return;
+  const now = nowIso();
+  let due: Dict[];
+  try {
+    due = await dbAll<Dict>(env, "SELECT * FROM todos WHERE status = 'open' AND notified_at IS NULL AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at LIMIT 100", now);
+  } catch (e) {
+    // notified_at column missing (migration 0004 not applied yet): skip silently, reminders keep working.
+    console.error("todo notify skipped:", e instanceof Error ? e.message : String(e));
+    return;
+  }
+  for (const t of due) {
+    const user = await dbFirst<NotifyUser>(env, "SELECT id, language, timezone, notifications_enabled FROM users WHERE id = ?", t.user_id);
+    if (!chatEnabled(user)) {
+      // Notifications off: remember that we skipped it so it never fires later.
+      await dbRun(env, "UPDATE todos SET notified_at = ? WHERE id = ?", now, t.id);
+      continue;
+    }
+    const lang = user?.language || "en";
+    const L = botLabels(lang);
+    try {
+      const time = localTime(t.due_at, user?.timezone);
+      const text = `⏰ ${time ? `${time} — ` : ""}${t.title}\n${L.todoLead}`;
+      const keyboard: Dict[][] = [[{ text: L.done, callback_data: `todo:done:${t.id}` }], ...openAppRow(env, lang)];
+      const sent = await tgApi(env, "sendMessage", { chat_id: user?.id ?? t.user_id, text, reply_markup: { inline_keyboard: keyboard } });
+      if (!sent.ok) throw new Error(sent.description || "Telegram sendMessage failed");
+      await dbRun(env, "UPDATE todos SET notified_at = ? WHERE id = ?", now, t.id);
+    } catch (e) {
+      // Leave notified_at empty so the next cron tick retries.
+      console.error("todo notify failed", t.id, e instanceof Error ? e.message : String(e));
     }
   }
 }
@@ -1426,6 +1517,9 @@ export default {
     return handleFetch(request, env, ctx);
   },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(deliverReminders(env));
+    ctx.waitUntil((async () => {
+      await deliverTodos(env);
+      await deliverReminders(env);
+    })());
   },
 } satisfies ExportedHandler<Env>;

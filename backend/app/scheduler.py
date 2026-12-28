@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from .config import settings
 from .database import SessionLocal
 from .i18n import t
-from .models import GroupMember, Reminder, User
+from .models import GroupMember, Reminder, Todo, User
 from .services import next_due
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,24 @@ async def deliver_due() -> None:
                     reminder.last_error = "; ".join(errors)[:500]
                     if reminder.attempts >= 5:
                         reminder.status = "failed"
+
+            # Tasks whose time has come: message the owner in the bot chat with a Done button,
+            # unless they switched chat notifications off (then just remember it was handled).
+            todos = (await db.scalars(select(Todo).where(Todo.status == "open", Todo.notified_at.is_(None), Todo.due_at.is_not(None), Todo.due_at <= now).order_by(Todo.due_at).limit(50))).all()
+            for todo in todos:
+                owner = await db.scalar(select(User).options(selectinload(User.settings)).where(User.id == todo.user_id))
+                if owner and owner.settings and not owner.settings.notifications_enabled:
+                    todo.notified_at = now
+                    continue
+                lang = owner.settings.language if owner and owner.settings else "en"
+                rows: list[list[InlineKeyboardButton]] = [[InlineKeyboardButton(text=t(lang, "done"), callback_data=f"todo:done:{todo.id}")]]
+                if settings().webapp_url.startswith("https://"):
+                    rows.append([InlineKeyboardButton(text=t(lang, "open_in_app"), web_app=WebAppInfo(url=settings().webapp_url))])
+                try:
+                    await bot.send_message(todo.user_id, f"⏰ {todo.title}\n{t(lang, 'time_to_do')}", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+                    todo.notified_at = now
+                except Exception as exc:
+                    logger.warning("Todo notification failed for %s: %s", todo.id, exc)
             await db.commit()
     finally:
         await bot.session.close()

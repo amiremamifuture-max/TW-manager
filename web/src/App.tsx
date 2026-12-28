@@ -469,6 +469,19 @@ export default function App() {
     if (me) setSettingsDraft({ ...defaultSettings(), ...me.settings });
   }
 
+  /** One-tap toggle for bot-chat notifications (optimistic, saved immediately). */
+  async function toggleNotifications(checked: boolean) {
+    const prev = settingsDraft.notifications_enabled;
+    setSettingsDraft((d) => ({ ...d, notifications_enabled: checked }));
+    haptic("select");
+    const res = await run("notify", () => api.patchSettings({ notifications_enabled: checked }), checked ? tr("notifyOnToast") : tr("notifyOffToast"));
+    if (res) {
+      setMe((m) => (m ? { ...m, settings: { ...m.settings, notifications_enabled: checked } } : m));
+    } else {
+      setSettingsDraft((d) => ({ ...d, notifications_enabled: prev }));
+    }
+  }
+
   /* ---------------------------------------------------------------- quick sheet */
   function openNew(type: "todo" | "reminder", dateStr: string, time?: string) {
     haptic("tap");
@@ -994,8 +1007,8 @@ export default function App() {
             <div className="tile-row">
               {(["light", "dark"] as const).map((v) => (
                 <button key={v} type="button" className="tile-btn" aria-pressed={settingsDraft.theme === v} onClick={() => setSettingsDraft({ ...settingsDraft, theme: v })}>
-                  <span className="sw" style={{ background: v === "light" ? "#f6efe2" : "#0e1a1c" }}>
-                    <Icon name={v === "light" ? "sun" : "moon"} size={15} style={{ color: v === "light" ? "#0f766e" : "#36bfae" }} />
+                  <span className="sw" style={{ background: THEME_SWATCH[v].bg }}>
+                    <Icon name={v === "light" ? "sun" : "moon"} size={15} style={{ color: THEME_SWATCH[v].ink }} />
                   </span>
                   {tr(v)}
                 </button>
@@ -1013,11 +1026,12 @@ export default function App() {
               </select>
             </Field>
           </div>
+          <label className={`notify-row ${settingsDraft.notifications_enabled ? "on" : ""}`}>
+            <span className="notify-ic"><Icon name="bell" size={20} /></span>
+            <span className="notify-tx"><b>{tr("notifyTitle")}</b><span>{tr("notifyHint")}</span></span>
+            <input type="checkbox" checked={settingsDraft.notifications_enabled} onChange={(e) => setSettingsDraft({ ...settingsDraft, notifications_enabled: e.target.checked })} />
+          </label>
           <div>
-            <label className="check-row">
-              <span>{tr("notifications")}</span>
-              <input type="checkbox" checked={settingsDraft.notifications_enabled} onChange={(e) => setSettingsDraft({ ...settingsDraft, notifications_enabled: e.target.checked })} />
-            </label>
             <label className="check-row">
               <span>{tr("persianDigits")}</span>
               <input type="checkbox" checked={persianDigits} onChange={(e) => setPersianDigits(e.target.checked)} />
@@ -1782,6 +1796,17 @@ export default function App() {
           </button>
         </div>
       </div>
+
+      <label className={`notify-row ${settingsDraft.notifications_enabled ? "on" : ""}`}>
+        <span className="notify-ic"><Icon name="bell" size={20} /></span>
+        <span className="notify-tx"><b>{tr("notifyTitle")}</b><span>{tr("notifyHint")}</span></span>
+        <input
+          type="checkbox"
+          checked={settingsDraft.notifications_enabled}
+          disabled={busy === "notify"}
+          onChange={(e) => void toggleNotifications(e.target.checked)}
+        />
+      </label>
 
       {reminderDays.length === 0 ? (
         <Card>

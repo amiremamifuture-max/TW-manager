@@ -148,6 +148,7 @@ class Todo(Base):
     priority: Mapped[str] = mapped_column(String(12), default="medium")
     status: Mapped[str] = mapped_column(String(12), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     section: Mapped[Section | None] = relationship(back_populates="todos")
 
 

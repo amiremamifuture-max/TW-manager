@@ -5,5 +5,5 @@
   "compatibility_date": "2026-12-09",
   "d1_databases": [{ "binding": "DB", "database_name": "tw-manager-db", "database_id": "25bfc9eb-be66-4f63-a213-e03ad5b35ed2", "migrations_dir": "migrations" }],
   "vars": { "APP_URL": "https://tw-manager.deepforge2026.workers.dev" },
-  "triggers": { "crons": ["*/5 * * * *"] }
+  "triggers": { "crons": ["* * * * *"] }
 }

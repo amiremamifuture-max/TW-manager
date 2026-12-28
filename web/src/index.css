@@ -1170,3 +1170,39 @@ html[data-theme="dark"] .tl-block.done .blk-tick.on { color: var(--violet); }
 }
 @keyframes bar-sheen { 0% { transform: translateX(-100%); } 55%, 100% { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .day-progress i::after { animation: none; opacity: 0; } }
+/* ==========================================================================
+   Bot chat notifications switch (bold clay row with a big toggle)
+   ========================================================================== */
+.notify-row {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 24px; cursor: pointer;
+  background: linear-gradient(150deg, var(--card-top), var(--card-bottom));
+  box-shadow: var(--clay-card-sm);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+.notify-row.on {
+  background: linear-gradient(150deg, var(--violet-wash-2), var(--card-top) 72%, var(--card-bottom));
+  box-shadow: var(--clay-card-sm), inset 0 0 0 2px var(--violet);
+}
+.notify-ic {
+  width: 46px; height: 46px; border-radius: 16px; flex: none; display: grid; place-items: center;
+  background: var(--surface-2); color: var(--muted); box-shadow: var(--clay-inset);
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+.notify-row.on .notify-ic { background: var(--violet-grad); color: var(--on-violet); box-shadow: var(--clay-raised-sm); }
+.notify-tx { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.notify-tx b { font-size: 14.5px; font-weight: 900; line-height: 1.5; color: var(--ink); }
+.notify-tx span { font-size: 11.5px; font-weight: 600; color: var(--ink-2); line-height: 1.65; }
+.notify-row input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none; flex: none; width: 58px; height: 34px; margin: 0; padding: 0;
+  border-radius: 99px; position: relative; cursor: pointer; background: var(--surface-3);
+  box-shadow: var(--clay-inset); transition: background-color 0.2s ease; accent-color: transparent;
+}
+.notify-row input[type="checkbox"]::after {
+  content: ""; position: absolute; top: 4px; inset-inline-start: 4px; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 2px 5px rgba(20, 15, 70, 0.3);
+  transition: inset-inline-start 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.notify-row input[type="checkbox"]:checked { background: var(--violet-grad); }
+.notify-row input[type="checkbox"]:checked::after { inset-inline-start: calc(100% - 30px); background: #ffffff; }
+.notify-row input[type="checkbox"]:disabled { opacity: 0.6; cursor: wait; }
+html[data-theme="dark"] .notify-row input[type="checkbox"]:checked::after { background: var(--surface); }
