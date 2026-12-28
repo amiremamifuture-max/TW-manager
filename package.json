@@ -8,8 +8,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
+    "worker:embed": "node scripts/embed-assets.mjs .",
     "worker:dev": "wrangler dev",
-    "worker:deploy": "wrangler deploy",
+    "worker:deploy": "npm run build && npm run worker:embed && wrangler deploy",
     "worker:check": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },

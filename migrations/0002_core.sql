@@ -1,4 +1,4 @@
-﻿-- Migration: 0002_core.sql (Alembic-compatible SQL, applied via scripts/migrate.py or wrangler for Worker)
+-- Migration: 0002_core.sql (Alembic-compatible SQL, applied via scripts/migrate.py or wrangler for Worker)
 CREATE TABLE IF NOT EXISTS sections (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS table_periods (
 CREATE INDEX IF NOT EXISTS ix_table_periods_table_id ON table_periods(table_id);
 CREATE TABLE IF NOT EXISTS entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  period_id INTEGER NOT NULL REFERENCES table_periods.id ON DELETE CASCADE,
+  period_id INTEGER NOT NULL REFERENCES table_periods(id) ON DELETE CASCADE,
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   weight TEXT NOT NULL DEFAULT '1',

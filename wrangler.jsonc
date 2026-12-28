@@ -1,9 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "time-work-manager",
+  "name": "tw-manager",
   "main": "worker/index.ts",
-  "compatibility_date": "2026-11-26",
-  "assets": { "directory": "worker/assets", "binding": "ASSETS" },
-  "d1_databases": [{ "binding": "DB", "database_name": "time-work-manager", "database_id": "REPLACE_AFTER_D1_CREATE", "migrations_dir": "migrations" }],
+  "compatibility_date": "2026-12-09",
+  "d1_databases": [{ "binding": "DB", "database_name": "tw-manager-db", "database_id": "25bfc9eb-be66-4f63-a213-e03ad5b35ed2", "migrations_dir": "migrations" }],
+  "vars": { "APP_URL": "https://tw-manager.deepforge2026.workers.dev" },
   "triggers": { "crons": ["*/5 * * * *"] }
 }

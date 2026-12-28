@@ -2,7 +2,7 @@
 
 Telegram bot: [@T_W_Manager_bot](https://t.me/T_W_Manager_bot). A bilingual personal and team work manager with a Telegram Mini App.
 
-The primary implementation is a Python service using FastAPI, aiogram 3, SQLAlchemy, APScheduler, PostgreSQL/SQLite, and a React/Vite Mini App. The original Cloudflare Worker/D1 code remains in `worker/` as a legacy deployment path and is not the primary runtime.
+The primary implementation is a Python service using FastAPI, aiogram 3, SQLAlchemy, APScheduler, PostgreSQL/SQLite, and a React/Vite Mini App. The same REST API and Mini App are also available as a standalone Cloudflare Worker + D1 deployment in `worker/` (live at `https://tw-manager.deepforge2026.workers.dev`, worker name `tw-manager`, database `tw-manager-db`).
 
 ## Features
 
@@ -90,6 +90,22 @@ The webhook endpoint is intentionally separate from authenticated user API route
 - `bot` - aiogram polling worker.
 
 Set `BOT_TOKEN` and other secrets in `.env` before starting. The compose file overrides `DATABASE_URL` to the PostgreSQL service. Change the example database password before any shared deployment.
+
+## Cloudflare Worker deployment (live Mini App)
+
+The Worker (`worker/index.ts`) serves the built Mini App from `worker/embedded-assets.ts` and implements the full `/api/*` surface on D1 (`tw-manager-db`):
+
+- `POST /api/*` — `X-Telegram-Init-Data` HMAC validation (same rules as `backend/app/auth.py`).
+- `/api/me`, `/api/settings`, `/api/sections`, `/api/tables` (+ rules, periods, entries, result), `/api/entries/{id}`, `/api/todos`, `/api/groups` (+ invites, members, tables, entries, leaderboard), `/api/reminders`, `/api/export`, `/api/payments/invoice-link`, `/api/admin/payments/{id}/refund`, `/telegram/webhook`, cron reminder delivery.
+
+Deploy:
+
+```powershell
+cmd /c "npm run worker:deploy"   # build dist -> embed assets into worker/embedded-assets.ts -> wrangler deploy
+# or separately: cmd /c "npm run build" ; cmd /c "npm run worker:embed" ; cmd /c "npx wrangler deploy"
+```
+
+Secrets (set once with `wrangler secret put`): `BOT_TOKEN` (BotFather token, used for `initData` HMAC and Bot API calls) and `WEBHOOK_SECRET` (Telegram `X-Telegram-Bot-Api-Secret-Token`). `APP_URL` is a plain var in `wrangler.jsonc`. Apply D1 migrations `migrations/0001_initial.sql`, `0002_core.sql`, `0003_worker_full.sql` with `wrangler d1 execute tw-manager-db --remote --file ...`. `worker/embedded-assets.ts` is generated (text files as UTF-8, fonts as base64) — never edit it by hand.
 
 ## Database
 
