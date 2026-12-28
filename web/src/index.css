@@ -989,3 +989,59 @@ html[data-theme="dark"] .preset-chip, html.dark .preset-chip {
 .preset-chip[aria-pressed="true"] { background: var(--violet-grad); color: var(--on-violet); box-shadow: var(--clay-raised-sm); }
 .preset-chip .icon { width: 14px; height: 14px; }
 .preset-chip.time { font-variant-numeric: tabular-nums; }
+
+/* ==========================================================================
+   Delight & feedback: reactive dock pill, sliding tab/view transitions,
+   completion burst, undo toast action, confirm sheet
+   ========================================================================== */
+.dock button { z-index: 1; }
+.dock-pill {
+  position: absolute; top: 8px; bottom: 8px; width: calc((100% - 34px) / 4); border-radius: 25px;
+  background: var(--violet-grad); box-shadow: var(--clay-raised-sm); pointer-events: none;
+  transition: inset-inline-start 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.dock button[aria-current="page"] { background: transparent; box-shadow: none; color: var(--on-violet); }
+.dock button[aria-current="page"]:hover { background: transparent; }
+
+.tab-anim.slide-next { animation: slide-next 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.tab-anim.slide-prev { animation: slide-prev 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+[dir="rtl"] .tab-anim.slide-next { animation-name: slide-next-rtl; }
+[dir="rtl"] .tab-anim.slide-prev { animation-name: slide-prev-rtl; }
+@keyframes slide-next { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes slide-prev { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+@keyframes slide-next-rtl { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+@keyframes slide-prev-rtl { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+
+.tick-wrap { position: relative; flex: none; display: inline-flex; margin-top: 1px; }
+.tick-wrap .tick { margin-top: 0; }
+.tick.on .icon { animation: tick-pop 0.26s cubic-bezier(0.2, 1.6, 0.4, 1); }
+@keyframes tick-pop { 0% { transform: scale(0.4); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.burst { position: absolute; inset: 0; pointer-events: none; }
+.burst i {
+  position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 50%; opacity: 0;
+  animation: burst-fly 0.62s ease-out forwards;
+}
+@keyframes burst-fly {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.4); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--tx, 0px)), calc(-50% + var(--ty, 0px))) scale(1); }
+}
+
+.toast-text { min-width: 0; }
+.toast-action {
+  flex: none; border: 0; border-radius: 999px; padding: 5px 13px; margin-inline-start: 4px;
+  background: var(--violet); color: var(--on-violet); font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer;
+}
+.toast-action:active { transform: translateY(1px); }
+
+.confirm-sheet { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+.confirm-body { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 4px 6px 2px; }
+.confirm-body h2 { font-size: 19px; font-weight: 900; line-height: 1.5; }
+.confirm-body .sheet-note { max-width: 320px; }
+.confirm-ic {
+  width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 2px;
+  background: var(--violet-wash); color: var(--violet-deep); box-shadow: var(--clay-card-sm);
+}
+.confirm-ic.danger { background: var(--rose-wash); color: var(--rose-ink); }
+.confirm-sheet .sheet-actions { margin-top: 16px; }
+@media (min-width: 620px) { .confirm-sheet { max-width: 400px; } }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { api } from "./api";
 import { Badge, Button, Card, DonutChart, Drawer, Empty, ErrorBox, Field, IconButton, LineChart, SectionTitle, Spinner } from "./components";
 import {
@@ -8,11 +8,23 @@ import {
 } from "./date";
 import { defaultSettings, formatNumber, isRtl, t } from "./i18n";
 import { Icon, type IconName } from "./icons";
-import { applyTelegramTheme, getInitData, openBotLink } from "./telegram";
+import { applyTelegramTheme, getInitData, haptic, openBotLink } from "./telegram";
 import type { Group, GroupMember, Lang, LeaderboardRow, Me, Reminder, Section, Settings, Tab, Table, TableEntry, TableResult, TableRule, Todo } from "./types";
 import { DayTimeline, MonthPlanner, TeamWeekStrip, WeekPlanner } from "./views";
 
-type Notice = { kind: "ok" | "err"; text: string } | null;
+type Notice = { kind: "ok" | "err"; text: string; action?: { label: string; run: () => void | Promise<void> } } | null;
+type ConfirmState = {
+  title: string; body?: string; confirmLabel: string; cancelLabel: string; tone: "danger" | "primary";
+  run: () => void | Promise<void>;
+} | null;
+type AnimDir = "next" | "prev";
+const TAB_ORDER: Tab[] = ["personal", "group", "messages", "support"];
+// Little candy burst when a task is ticked off.
+const BURST_DOTS: { x: number; y: number; c: string }[] = [
+  { x: 0, y: -34, c: "var(--violet)" }, { x: 26, y: -22, c: "var(--butter)" }, { x: -26, y: -22, c: "var(--mint)" },
+  { x: 32, y: 2, c: "var(--rose-marker)" }, { x: -32, y: 2, c: "var(--violet-bright)" }, { x: 18, y: 24, c: "var(--butter)" },
+  { x: -18, y: 24, c: "var(--mint)" }, { x: 0, y: -44, c: "var(--rose-marker)" },
+];
 type Tr = (key: string) => string;
 type N = (value: number | string) => string;
 type PersonalView = "day" | "week" | "month";
@@ -145,6 +157,10 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
+  const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [burst, setBurst] = useState<{ id: number; key: number } | null>(null);
+  const [tabDir, setTabDir] = useState<AnimDir>("next");
+  const [viewDir, setViewDir] = useState<AnimDir>("next");
   const [me, setMe] = useState<Me | null>(null);
   const [tab, setTab] = useState<Tab>("personal");
   const [showSettings, setShowSettings] = useState(false);
@@ -213,19 +229,20 @@ export default function App() {
   useEffect(() => { document.documentElement.lang = lang; document.documentElement.dir = rtl ? "rtl" : "ltr"; }, [lang, rtl]);
   useEffect(() => { applyTelegramTheme(settingsDraft.theme); }, [settingsDraft.theme]);
   useEffect(() => { writeStore("persianDigits", persianDigits ? "1" : "0"); }, [persianDigits]);
-  useEffect(() => { if (notice) { const id = setTimeout(() => setNotice(null), 2600); return () => clearTimeout(id); } }, [notice]);
+  useEffect(() => { if (notice) { const id = setTimeout(() => setNotice(null), notice.action ? 6500 : 2600); return () => clearTimeout(id); } }, [notice]);
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(id); }, []);
   useEffect(() => { setMonthAnchor(null); }, [calendar]);
   useEffect(() => {
-    if (!quick && !showSettings) return;
+    if (!quick && !showSettings && !confirm) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (quick) setQuick(null);
+      if (confirm) setConfirm(null);
+      else if (quick) setQuick(null);
       else setShowSettings(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [quick, showSettings]);
+  }, [quick, showSettings, confirm]);
 
   async function loadAll() {
     setLoading(true);
@@ -316,14 +333,59 @@ export default function App() {
     setBusy(key);
     try {
       const r = await fn();
-      if (ok) setNotice({ kind: "ok", text: ok });
+      if (ok) { setNotice({ kind: "ok", text: ok }); haptic("success"); }
       return r;
     } catch (e) {
       setNotice({ kind: "err", text: e instanceof Error ? e.message : tr("error") });
+      haptic("error");
       return undefined;
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Styled confirm sheet (replaces window.confirm for destructive actions). */
+  function askConfirm(opts: { title: string; body?: string; confirmLabel?: string; tone?: "danger" | "primary"; run: () => void | Promise<void> }) {
+    haptic("impact");
+    setNotice(null); // a stale toast would float over the confirm sheet
+    setConfirm({ title: opts.title, body: opts.body, confirmLabel: opts.confirmLabel || tr("delete"), cancelLabel: tr("cancel"), tone: opts.tone || "danger", run: opts.run });
+  }
+
+  function switchTab(id: Tab) {
+    if (id === tab) return;
+    setTabDir(TAB_ORDER.indexOf(id) >= TAB_ORDER.indexOf(tab) ? "next" : "prev");
+    setTab(id);
+    haptic("select");
+  }
+
+  function switchPersonalView(v: PersonalView) {
+    if (v === personalView) return;
+    const order: PersonalView[] = ["day", "week", "month"];
+    setViewDir(order.indexOf(v) >= order.indexOf(personalView) ? "next" : "prev");
+    setPersonalView(v);
+    if (v === "week") setWeekAnchor(selectedDate);
+    haptic("select");
+  }
+
+  /** Toast with an Undo button: run the restore callback if the user taps it. */
+  function offerUndo(text: string, restore: () => Promise<void>) {
+    haptic("warn");
+    setNotice({
+      kind: "ok", text, action: {
+        label: tr("undo"),
+        run: async () => {
+          try {
+            setNotice(null);
+            await restore();
+            haptic("success");
+            setNotice({ kind: "ok", text: tr("restored") });
+          } catch (e) {
+            haptic("error");
+            setNotice({ kind: "err", text: e instanceof Error ? e.message : tr("error") });
+          }
+        },
+      },
+    });
   }
 
   async function saveSettings(patch?: Partial<Settings>, markOnboarded = false) {
@@ -372,7 +434,17 @@ export default function App() {
   async function toggleTodo(todo: Todo) {
     const next = todo.status === "done" ? "open" : "done";
     const updated = await run(`todo-${todo.id}`, () => api.patchTodo(todo.id, { status: next }));
-    if (updated) setTodos((v) => v.map((x) => (x.id === todo.id ? { ...x, ...updated } : x)));
+    if (updated) {
+      setTodos((v) => v.map((x) => (x.id === todo.id ? { ...x, ...updated } : x)));
+      if (next === "done") {
+        haptic("success");
+        const key = Date.now();
+        setBurst({ id: todo.id, key });
+        window.setTimeout(() => setBurst((b) => (b && b.key === key ? null : b)), 700);
+      } else {
+        haptic("tap");
+      }
+    }
   }
 
   async function saveQuick() {
@@ -427,16 +499,26 @@ export default function App() {
     if (!quick || quick.mode !== "edit" || quick.id == null) return;
     const id = quick.id;
     if (quick.type === "todo") {
-      const ok = await run("quick", async () => { await api.deleteTodo(id); return true; }, tr("deleted"));
+      const todo = todos.find((x) => x.id === id);
+      const ok = await run("quick", async () => { await api.deleteTodo(id); return true; });
       if (ok) {
         setTodos((v) => v.filter((x) => x.id !== id));
         setQuick(null);
+        if (todo) offerUndo(tr("deleted"), async () => {
+          const created = await api.createTodo({ title: todo.title, notes: todo.notes || "", due_at: todo.due_at, priority: todo.priority, status: todo.status, section_id: todo.section_id ?? undefined });
+          setTodos((v) => [...v, created]);
+        });
       }
     } else {
-      const ok = await run("quick", async () => { await api.deleteReminder(id); return true; }, tr("deleted"));
+      const rem = reminders.find((x) => x.id === id);
+      const ok = await run("quick", async () => { await api.deleteReminder(id); return true; });
       if (ok) {
         setReminders((v) => v.filter((x) => x.id !== id));
         setQuick(null);
+        if (rem) offerUndo(tr("deleted"), async () => {
+          const created = await api.createReminder({ text: rem.text, due_at: rem.due_at, recurrence: rem.recurrence, timezone: rem.timezone, group_id: rem.group_id ?? undefined, target_user_id: rem.target_user_id ?? undefined });
+          setReminders((v) => [created, ...v]);
+        });
       }
     }
   }
@@ -461,9 +543,14 @@ export default function App() {
     }
   }
 
-  async function deleteSection(id: number) {
-    const ok = await run(`del-sec-${id}`, async () => { await api.deleteSection(id); return true; }, tr("deleted"));
-    if (ok) setSections((v) => v.filter((x) => x.id !== id));
+  function deleteSection(id: number) {
+    askConfirm({
+      title: tr("deleteSectionTitle"), body: tr("deleteSectionBody"),
+      run: async () => {
+        const ok = await run(`del-sec-${id}`, async () => { await api.deleteSection(id); return true; }, tr("deleted"));
+        if (ok) setSections((v) => v.filter((x) => x.id !== id));
+      },
+    });
   }
 
   async function createTable() {
@@ -480,16 +567,21 @@ export default function App() {
     }
   }
 
-  async function deleteTable(tbl: Table) {
-    const ok = await run("del-table", async () => { await api.deleteTable(tbl.id); return true; }, tr("deleted"));
-    if (ok) {
-      setTables((v) => v.filter((x) => x.id !== tbl.id));
-      if (selectedTableId === tbl.id) {
-        setSelectedTableId(null);
-        setTableEntries([]);
-        setTableResult(null);
-      }
-    }
+  function deleteTable(tbl: Table) {
+    askConfirm({
+      title: tr("deleteTableTitle"), body: `«${tbl.title}» — ${tr("deleteTableBody")}`,
+      run: async () => {
+        const ok = await run("del-table", async () => { await api.deleteTable(tbl.id); return true; }, tr("deleted"));
+        if (ok) {
+          setTables((v) => v.filter((x) => x.id !== tbl.id));
+          if (selectedTableId === tbl.id) {
+            setSelectedTableId(null);
+            setTableEntries([]);
+            setTableResult(null);
+          }
+        }
+      },
+    });
   }
 
   async function saveRules() {
@@ -521,12 +613,17 @@ export default function App() {
     }
   }
 
-  async function deleteEntry(entry: TableEntry) {
-    const ok = await run(`del-entry-${entry.id}`, async () => { await api.deleteEntry(entry.id); return true; }, tr("deleted"));
-    if (ok && selectedTable) {
-      setTableEntries((v) => v.filter((x) => x.id !== entry.id));
-      await loadTableDetails(selectedTable.id);
-    }
+  function deleteEntry(entry: TableEntry) {
+    askConfirm({
+      title: tr("deleteEntryTitle"), body: `«${entry.name}» — ${tr("deleteEntryBody")}`,
+      run: async () => {
+        const ok = await run(`del-entry-${entry.id}`, async () => { await api.deleteEntry(entry.id); return true; }, tr("deleted"));
+        if (ok && selectedTable) {
+          setTableEntries((v) => v.filter((x) => x.id !== entry.id));
+          await loadTableDetails(selectedTable.id);
+        }
+      },
+    });
   }
 
   /* ---------------------------------------------------------------- team */
@@ -606,9 +703,20 @@ export default function App() {
     }
   }
 
-  async function removeMember(groupId: number, userId: number) {
-    const ok = await run(`del-member-${userId}`, async () => { await api.deleteMember(groupId, userId); return true; }, tr("deleted"));
-    if (ok) setMembers((v) => v.filter((x) => x.user_id !== userId));
+  function removeMember(groupId: number, userId: number) {
+    const selfLeave = !!me && me.id === userId;
+    askConfirm({
+      title: selfLeave ? tr("leaveGroupTitle") : tr("removeMemberTitle"),
+      body: selfLeave ? tr("leaveGroupBody") : tr("removeMemberBody"),
+      confirmLabel: selfLeave ? tr("leave") : tr("remove"),
+      run: async () => {
+        const ok = await run(`del-member-${userId}`, async () => { await api.deleteMember(groupId, userId); return true; }, tr("deleted"));
+        if (ok) {
+          setMembers((v) => v.filter((x) => x.user_id !== userId));
+          if (selfLeave) setGroups((v) => v.filter((g) => g.id !== groupId));
+        }
+      },
+    });
   }
 
   /* ---------------------------------------------------------------- reminders & support */
@@ -624,8 +732,14 @@ export default function App() {
   }
 
   async function deleteReminder(r: Reminder) {
-    const ok = await run(`del-rem-${r.id}`, async () => { await api.deleteReminder(r.id); return true; }, tr("deleted"));
-    if (ok) setReminders((v) => v.filter((x) => x.id !== r.id));
+    const ok = await run(`del-rem-${r.id}`, async () => { await api.deleteReminder(r.id); return true; });
+    if (ok) {
+      setReminders((v) => v.filter((x) => x.id !== r.id));
+      offerUndo(tr("deleted"), async () => {
+        const created = await api.createReminder({ text: r.text, due_at: r.due_at, recurrence: r.recurrence, timezone: r.timezone, group_id: r.group_id ?? undefined, target_user_id: r.target_user_id ?? undefined });
+        setReminders((v) => [created, ...v]);
+      });
+    }
   }
 
   async function exportFile(format: "json" | "csv") {
@@ -649,10 +763,14 @@ export default function App() {
     else window.open(r.url, "_blank");
   }
 
-  async function deleteMe() {
-    if (!window.confirm(tr("deleteConfirm"))) return;
-    const ok = await run("delete-me", async () => { await api.deleteMe(); return true; });
-    if (ok) window.location.reload();
+  function deleteMe() {
+    askConfirm({
+      title: tr("dangerTitle"), body: tr("dangerBody"), confirmLabel: tr("deleteMyData"),
+      run: async () => {
+        const ok = await run("delete-me", async () => { await api.deleteMe(); return true; });
+        if (ok) window.location.reload();
+      },
+    });
   }
 
   if (loading) {
@@ -690,23 +808,39 @@ export default function App() {
   };
 
   async function deleteTodo(todo: Todo) {
-    const ok = await run(`del-todo-${todo.id}`, async () => { await api.deleteTodo(todo.id); return true; }, tr("deleted"));
-    if (ok) setTodos((v) => v.filter((x) => x.id !== todo.id));
+    const ok = await run(`del-todo-${todo.id}`, async () => { await api.deleteTodo(todo.id); return true; });
+    if (ok) {
+      setTodos((v) => v.filter((x) => x.id !== todo.id));
+      offerUndo(tr("deleted"), async () => {
+        const created = await api.createTodo({ title: todo.title, notes: todo.notes || "", due_at: todo.due_at, priority: todo.priority, status: todo.status, section_id: todo.section_id ?? undefined });
+        setTodos((v) => [...v, created]);
+      });
+    }
   }
 
   const renderTodoRow = (todo: Todo) => {
     const late = todo.status === "open" && !!todo.due_at && new Date(todo.due_at).getTime() < now.getTime();
+    const stepDone = burst?.id === todo.id;
     return (
       <div key={todo.id} className={`task-row ${todo.status === "done" ? "done" : ""}`}>
-        <button
-          type="button"
-          className={`tick ${todo.status === "done" ? "on" : ""}`}
-          aria-label={todo.status === "done" ? tr("markOpen") : tr("markDone")}
-          aria-pressed={todo.status === "done"}
-          onClick={() => void toggleTodo(todo)}
-        >
-          <Icon name="check" size={15} />
-        </button>
+        <span className="tick-wrap">
+          <button
+            type="button"
+            className={`tick ${todo.status === "done" ? "on" : ""}`}
+            aria-label={todo.status === "done" ? tr("markOpen") : tr("markDone")}
+            aria-pressed={todo.status === "done"}
+            onClick={() => void toggleTodo(todo)}
+          >
+            <Icon name="check" size={15} />
+          </button>
+          {stepDone ? (
+            <span className="burst" key={burst!.key} aria-hidden="true">
+              {BURST_DOTS.map((d, i) => (
+                <i key={i} style={{ "--tx": `${d.x}px`, "--ty": `${d.y}px`, background: d.c } as CSSProperties} />
+              ))}
+            </span>
+          ) : null}
+        </span>
         <button type="button" className="task-open" onClick={() => openTodo(todo)}>
           <span className="task-title">{todo.title}</span>
           <span className="task-meta">
@@ -876,7 +1010,7 @@ export default function App() {
             type="button"
             role="tab"
             aria-selected={personalView === v}
-            onClick={() => { setPersonalView(v); if (v === "week") setWeekAnchor(selectedDate); }}
+            onClick={() => switchPersonalView(v)}
           >
             {tr(v)}
           </button>
@@ -884,7 +1018,7 @@ export default function App() {
       </div>
 
       {personalView === "day" ? (
-        <>
+        <div className={`tab-anim slide-${viewDir}`} key="day">
           <div className="weeknav">
             <button type="button" className="nb" aria-label={tr("yesterday")} onClick={() => setSelectedDate(addDays(selectedDate, -1))}>
               <Icon name={prevIcon} size={18} />
@@ -949,11 +1083,11 @@ export default function App() {
               </div>
             </div>
           ) : null}
-        </>
+        </div>
       ) : null}
 
       {personalView === "week" ? (
-        <>
+        <div className={`tab-anim slide-${viewDir}`} key="week">
           <div className="weeknav">
             <button type="button" className="nb" aria-label={tr("prevWeek")} onClick={() => setWeekAnchor(addDays(weekStart, -7))}>
               <Icon name={prevIcon} size={18} />
@@ -973,17 +1107,17 @@ export default function App() {
               calendar={calendar}
               tr={tr}
               n={n}
-              onPickDay={(d) => { setSelectedDate(d); setPersonalView("day"); }}
+              onPickDay={(d) => { setSelectedDate(d); setViewDir("prev"); setPersonalView("day"); haptic("select"); }}
               onAdd={(d) => openNew("todo", dateInputValue(d))}
               onTodo={openTodo}
               onReminder={openReminder}
             />
           </div>
-        </>
+        </div>
       ) : null}
 
       {personalView === "month" ? (
-        <>
+        <div className={`tab-anim slide-${viewDir}`} key="month">
           <div className="monthnav">
             <button type="button" className="nb" aria-label={tr("prevMonth")} onClick={() => setMonthAnchor(shiftMonth(monthView.year, monthView.month, -1))}>
               <Icon name={prevIcon} size={18} />
@@ -1004,7 +1138,7 @@ export default function App() {
               calendar={calendar}
               tr={tr}
               n={n}
-              onPick={(d) => { setSelectedDate(d); setPersonalView("day"); }}
+              onPick={(d) => { setSelectedDate(d); setViewDir("prev"); setPersonalView("day"); haptic("select"); }}
             />
           </div>
           <div className="tl-legend">
@@ -1012,7 +1146,7 @@ export default function App() {
             <span><i style={{ background: "var(--rose-marker)" }} />{tr("legendReminder")}</span>
             <span><i style={{ background: "var(--rose-marker)", borderRadius: 99, boxShadow: "inset 0 0 0 2px var(--surface), 0 0 0 1.5px var(--rose-marker)" }} />{tr("today")}</span>
           </div>
-        </>
+        </div>
       ) : null}
 
       <div className="section-gap">
@@ -1789,6 +1923,24 @@ export default function App() {
     </div>
   ) : null;
 
+  /* ---------------------------------------------------------------- confirm dialog */
+  const confirmSheet = confirm ? (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirm(null); }}>
+      <div className="sheet confirm-sheet" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby={confirm.body ? "confirm-body" : undefined}>
+        <div className="sheet-grab" />
+        <div className="confirm-body">
+          <span className={`confirm-ic ${confirm.tone === "danger" ? "danger" : ""}`}><Icon name={confirm.tone === "danger" ? "trash" : "flag"} size={24} /></span>
+          <h2 id="confirm-title">{confirm.title}</h2>
+          {confirm.body ? <p id="confirm-body" className="sheet-note">{confirm.body}</p> : null}
+        </div>
+        <div className="sheet-actions">
+          <Button variant="ghost" onClick={() => setConfirm(null)}>{confirm.cancelLabel}</Button>
+          <Button variant={confirm.tone === "danger" ? "coral" : "primary"} onClick={() => { const act = confirm.run; setConfirm(null); haptic("impact"); void act(); }}>{confirm.confirmLabel}</Button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   /* ---------------------------------------------------------------- shell */
   const body = tab === "personal" ? personal : tab === "group" ? groupTab : tab === "messages" ? messagesTab : supportTab;
   const dockItems: { id: Tab; label: string; icon: IconName }[] = [
@@ -1829,15 +1981,16 @@ export default function App() {
                 </button>
               </div>
             </header>
-            <div className="fade-in" key={tab}>{body}</div>
+            <div className={`tab-anim slide-${tabDir}`} key={tab}>{body}</div>
           </>
         )}
       </main>
 
       {!onboarding ? (
         <nav className="dock" aria-label={tr("appName")}>
+          <span className="dock-pill" aria-hidden="true" style={{ insetInlineStart: `calc(8px + ${Math.max(0, TAB_ORDER.indexOf(tab))} * ((100% - 34px) / 4 + 6px))` }} />
           {dockItems.map((it) => (
-            <button key={it.id} type="button" aria-current={tab === it.id ? "page" : undefined} onClick={() => setTab(it.id)}>
+            <button key={it.id} type="button" aria-current={tab === it.id ? "page" : undefined} onClick={() => switchTab(it.id)}>
               <Icon name={it.icon} size={22} />
               <span>{it.label}</span>
             </button>
@@ -1846,10 +1999,15 @@ export default function App() {
       ) : null}
 
       {notice ? (
-        <div className={`toast ${notice.kind === "err" ? "err" : ""}`} role="status" aria-live="polite">
-          <Icon name={notice.kind === "err" ? "flag" : "check"} size={16} />{notice.text}
+        <div className={`toast ${notice.kind === "err" ? "err" : ""} ${notice.action ? "has-action" : ""}`} role="status" aria-live="polite">
+          <Icon name={notice.kind === "err" ? "flag" : "check"} size={16} />
+          <span className="toast-text">{notice.text}</span>
+          {notice.action ? (
+            <button type="button" className="toast-action" onClick={() => { haptic("tap"); void notice.action!.run(); }}>{notice.action.label}</button>
+          ) : null}
         </div>
       ) : null}
+      {confirmSheet}
       {quickSheet}
       {settingsSheet}
     </div>

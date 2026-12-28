@@ -49,6 +49,15 @@ Planning presets (one-tap options in the quick-add sheet + table drawer; all bil
 - "New table" drawer: ready templates (`tplHabitsTitle` daily habits, `tplTasksTitle` weekly tasks, `tplGoalsTitle` monthly goals, `tplSwotTitle` SWOT review) fill title + type + period.
 - Styles: `.preset-block`, `.preset-label`, `.preset-row`, `.preset-chip` (+ `.preset-chip.time`, `aria-pressed` active state).
 
+## UX polish: reactive tabs, confirmations, undo, haptics
+
+- **Reactive dock**: sliding clay pill (`.dock-pill`) glides to the active tab (`inset-inline-start` transition, RTL-aware); tabs and the day/week/month views slide in from the direction you moved (`.tab-anim.slide-next|prev`, mirrored under `[dir=rtl]`).
+- **Tactile feedback** (`haptic()` in `telegram.ts`, no-op outside Telegram): `selectionChanged` on tab/view switch, `impactOccurred` on buttons/confirm, `notificationOccurred(success|warning|error)` on save / delete / failure.
+- **Completion burst**: ticking a task plays a small 8-dot candy burst from the check button (`.tick-wrap .burst`, pure CSS transform/opacity, removed after 700 ms) plus a success haptic.
+- **Undo instead of "are you sure"** for todos and reminders (trash icon or quick-sheet delete): the item disappears immediately and a toast shows **Undo** for 6.5 s; tapping it re-creates the item via the API (`.toast-action`, `offerUndo`). Reminders keep recurrence/timezone/group/target.
+- **Styled confirm sheet** (`askConfirm` + `.confirm-sheet`, `role="alertdialog"`, Escape/backdrop cancels, trash badge) replaces `window.confirm` and gates: delete table, delete section, delete score row, remove member / leave group, delete my data. Opening it dismisses any stale toast so nothing floats over the title.
+- New i18n keys (en + fa): `undo`, `restored`, `deleteTableTitle/Body`, `deleteSectionTitle/Body`, `deleteEntryTitle/Body`, `removeMemberTitle/Body`, `leaveGroupTitle/Body`, `leave`, `remove`.
+
 ## Build / verify
 
 ```powershell

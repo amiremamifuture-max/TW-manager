@@ -42,6 +42,24 @@ export function openBotLink(path: string) {
   else window.open(url, "_blank");
 }
 
+/** Short tactile feedback inside Telegram (no-op in a plain browser or older clients). */
+export function haptic(kind: "tap" | "select" | "success" | "error" | "warn" | "impact" = "tap") {
+  const h = (getTelegram() as unknown as {
+    HapticFeedback?: { impactOccurred?: (s: string) => void; notificationOccurred?: (t: string) => void; selectionChanged?: () => void };
+  } | undefined)?.HapticFeedback;
+  if (!h) return;
+  try {
+    if (kind === "select") h.selectionChanged?.();
+    else if (kind === "success") h.notificationOccurred?.("success");
+    else if (kind === "error") h.notificationOccurred?.("error");
+    else if (kind === "warn") h.notificationOccurred?.("warning");
+    else if (kind === "impact") h.impactOccurred?.("medium");
+    else h.impactOccurred?.("light");
+  } catch {
+    /* older Telegram clients */
+  }
+}
+
 export function applyTelegramTheme(theme: "light" | "dark") {
   document.documentElement.classList.toggle("dark", theme === "dark");
   document.documentElement.dataset.theme = theme;
