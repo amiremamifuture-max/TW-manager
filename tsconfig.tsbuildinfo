@@ -1,1 +1,1 @@
-{"root":["./web/src/app.tsx","./web/src/api.ts","./web/src/components.tsx","./web/src/i18n.ts","./web/src/main.tsx","./web/src/telegram.ts","./web/src/types.ts","./vite.config.ts"],"version":"5.9.3"}
+{"root":["./web/src/app.tsx","./web/src/api.ts","./web/src/components.tsx","./web/src/date.ts","./web/src/i18n.test.ts","./web/src/i18n.ts","./web/src/icons.tsx","./web/src/main.tsx","./web/src/telegram.ts","./web/src/types.ts","./web/src/views.tsx","./vite.config.ts"],"version":"5.9.3"}

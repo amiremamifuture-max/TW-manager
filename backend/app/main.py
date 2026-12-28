@@ -2,8 +2,10 @@
 import asyncio
 import csv
 from contextlib import asynccontextmanager
+import hmac
 import io
 import json
+import logging
 from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,9 +22,11 @@ from .config import admin_ids, settings
 from .database import db_session, engine
 from .models import Base, Entry, Group, GroupMember, Payment, Reminder, ScoreTable, Section, TablePeriod, TableRule, Todo, User, UserSettings
 from .schemas import EntryIn, ExportIn, GroupIn, InviteIn, InvoiceIn, MemberRoleIn, ReminderIn, ReminderPatch, SectionIn, SettingsPatch, TableIn, TableRuleIn, TodoIn, TodoPatch
-from .services import calc_entries, period_label, rule_from_model
+from .services import bands_from_model, calc_entries, period_label, rule_from_model
 from .scheduler import start_scheduler, stop_scheduler
 from core.scoring import validate_rule
+
+logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -44,12 +48,25 @@ app.add_middleware(
 )
 
 project_dir = Path(__file__).resolve().parents[2]
-web_dir = project_dir / "dist"
-if not web_dir.exists():
-    web_dir = Path(__file__).resolve().parents[1] / "web"
-assets_dir = web_dir / "assets"
-if assets_dir.exists():
-    app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+dist_dir = project_dir / "dist"
+legacy_web_dir = Path(__file__).resolve().parents[1] / "web"
+
+
+def _web_root() -> Path:
+    """Directory that serves the Mini App.
+
+    The Vite build in ``dist/`` is the real frontend. The legacy placeholder in
+    ``backend/web`` is only a last resort, and the check is done per request so a
+    build that happens while the API is running is picked up without a restart.
+    """
+    if (dist_dir / "index.html").is_file():
+        return dist_dir
+    return legacy_web_dir
+
+
+_assets_dir = dist_dir / "assets"
+if _assets_dir.is_dir():
+    app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
 
 
 def err(status: int, msg: str):
@@ -87,27 +104,57 @@ async def access_error(_, exc: AccessError):
     return JSONResponse({"detail": str(exc)}, status_code=403)
 
 
+@app.exception_handler(ValueError)
+async def value_error(_, exc: ValueError):
+    return JSONResponse({"detail": str(exc) or "Invalid input"}, status_code=422)
+
+
+def _validate_table_rule(rule) -> None:
+    validate_rule(rule_from_model(rule))
+    bands_from_model(rule)
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
 
 
+async def _handle_webhook_update(update_data: dict, token: str) -> None:
+    try:
+        from bot import feed
+        await feed(update_data, token)
+    except Exception:
+        logger.exception("Failed to process Telegram webhook update")
+
+
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request):
     secret = settings().webhook_secret
-    if secret and request.headers.get("X-Telegram-Bot-Api-Secret-Token") != secret:
+    if not secret:
+        err(503, "Webhook secret is not configured")
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token") or ""
+    if not hmac.compare_digest(supplied, secret):
         err(401, "Unauthorized")
-    if not settings().bot_token:
+    token = settings().bot_token
+    if not token:
         err(503, "BOT_TOKEN is not configured")
-    from bot import feed
-    asyncio.create_task(feed(await request.json(), settings().bot_token))
+    try:
+        update_data = await request.json()
+    except ValueError:
+        err(400, "Invalid JSON payload")
+    if not isinstance(update_data, dict):
+        err(400, "Invalid update payload")
+    asyncio.create_task(_handle_webhook_update(update_data, token))
     return {"ok": True}
 
 
 @app.get("/", include_in_schema=False)
 async def index():
-    f = web_dir / "index.html"
-    if f.exists():
+    root = _web_root()
+    f = root / "index.html"
+    if f.is_file():
+        if root != dist_dir:
+            logger.warning("dist/index.html is missing; run `npm run build`. Serving the legacy placeholder page.")
         return FileResponse(f)
     return {"status": "ok"}
 
@@ -173,8 +220,8 @@ def table_payload(t: ScoreTable):
 
 async def _create_table(db: AsyncSession, *, owner_user_id: int | None, group_id: int | None, body: TableIn, is_group: bool):
     rule = TableRule(**body.rule.model_dump())
-    validate_rule(rule_from_model(rule))
-    t = ScoreTable(owner_user_id=owner_user_id, group_id=group_id, section_id=body.section_id, title=body.title, table_type=body.table_type, period=body.period, is_group=is_group, rule=rule)
+    _validate_table_rule(rule)
+    t = ScoreTable(owner_user_id=owner_user_id, group_id=group_id, section_id=None if is_group else body.section_id, title=body.title, table_type=body.table_type, period=body.period, is_group=is_group, rule=rule)
     db.add(t); await db.flush()
     db.add(TablePeriod(table_id=t.id, label=period_label(body.period)))
     await db.flush()
@@ -217,9 +264,10 @@ async def patch_table(table_id: int, body: TableIn, tg: dict = Depends(current_t
     await ensure_table_access(db, t, tg["id"], write=True)
     if not t.is_group and body.section_id:
         await ensure_personal_section_owner(db, body.section_id, tg["id"])
-    t.title, t.table_type, t.period, t.section_id = body.title, body.table_type, body.period, body.section_id
+    t.title, t.table_type, t.period = body.title, body.table_type, body.period
+    t.section_id = None if t.is_group else body.section_id
     for k, v in body.rule.model_dump().items(): setattr(t.rule, k, v)
-    validate_rule(rule_from_model(t.rule))
+    _validate_table_rule(t.rule)
     await db.commit(); await db.refresh(t)
     return table_payload(t)
 
@@ -236,9 +284,15 @@ async def patch_rules(table_id: int, body: TableRuleIn, tg: dict = Depends(curre
     t = await _get_table(db, table_id)
     await ensure_table_access(db, t, tg["id"], write=True)
     for k, v in body.model_dump().items(): setattr(t.rule, k, v)
-    validate_rule(rule_from_model(t.rule))
+    _validate_table_rule(t.rule)
     await audit(db, actor_user_id=tg["id"], group_id=t.group_id, table_id=t.id, action="rules_updated", details=t.title)
     await db.commit(); return table_payload(t)
+
+
+async def _find_period(db: AsyncSession, table: ScoreTable, label: str | None) -> tuple[TablePeriod | None, str]:
+    label = label or period_label(table.period)
+    p = await db.scalar(select(TablePeriod).where(TablePeriod.table_id == table.id, TablePeriod.label == label))
+    return p, label
 
 
 async def _get_or_create_period(db: AsyncSession, table: ScoreTable, label: str | None) -> TablePeriod:
@@ -266,7 +320,9 @@ async def create_period(table_id: int, label: str | None = Query(default=None), 
 @app.get("/api/tables/{table_id}/entries")
 async def list_entries(table_id: int, period: str | None = None, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
     t = await _get_table(db, table_id); role = await ensure_table_access(db, t, tg["id"])
-    p = await _get_or_create_period(db, t, period)
+    p, label = await _find_period(db, t, period)
+    if p is None:
+        return {"period": {"id": 0, "label": label}, "entries": []}
     q = select(Entry).where(Entry.period_id == p.id)
     if t.is_group and role == "member":
         q = q.where(Entry.user_id == tg["id"])
@@ -310,18 +366,19 @@ async def delete_entry(entry_id: int, tg: dict = Depends(current_telegram_user),
     role = await ensure_table_access(db, t, tg["id"])
     if t.is_group and role == "member" and e.user_id != tg["id"]:
         err(403, "Cannot delete others entries")
+    await audit(db, actor_user_id=tg["id"], group_id=t.group_id, table_id=t.id, action="entry_deleted", details=f"{e.id}:{e.name}")
     await db.delete(e); await db.commit(); return {"deleted": True}
 
 
 @app.get("/api/tables/{table_id}/result")
 async def table_result(table_id: int, period: str | None = None, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
     t = await _get_table(db, table_id); role = await ensure_table_access(db, t, tg["id"])
-    p = await _get_or_create_period(db, t, period)
-    q = select(Entry).where(Entry.period_id == p.id)
-    if t.is_group and role == "member":
+    p, label = await _find_period(db, t, period)
+    q = select(Entry).where(Entry.period_id == p.id) if p is not None else None
+    if q is not None and t.is_group and role == "member":
         q = q.where(Entry.user_id == tg["id"])
-    rows = (await db.scalars(q.order_by(Entry.position, Entry.id))).all()
-    return {"period": {"id": p.id, "label": p.label}, "result": calc_entries(rows, t.rule)}
+    rows = (await db.scalars(q.order_by(Entry.position, Entry.id))).all() if q is not None else []
+    return {"period": {"id": p.id if p is not None else 0, "label": p.label if p is not None else label}, "result": calc_entries(rows, t.rule)}
 
 
 @app.get("/api/todos")
@@ -435,7 +492,9 @@ async def list_group_entries(group_id: int, table_id: int, period: str | None = 
     role = (await require_group_member(db, group_id, tg["id"])).role
     t = await _get_table(db, table_id)
     if t.group_id != group_id: err(404, "Table not found")
-    p = await _get_or_create_period(db, t, period)
+    p, label = await _find_period(db, t, period)
+    if p is None:
+        return {"period": {"id": 0, "label": label}, "entries": []}
     q = select(Entry, User.first_name).join(User, User.id == Entry.user_id).where(Entry.period_id == p.id)
     if role == "member":
         q = q.where(Entry.user_id == tg["id"])
@@ -458,10 +517,13 @@ async def create_group_entry(group_id: int, table_id: int, body: EntryIn, tg: di
 
 @app.get("/api/groups/{group_id}/leaderboard")
 async def leaderboard(group_id: int, table_id: int, period: str | None = None, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
-    await require_group_member(db, group_id, tg["id"])
+    # Leaderboard exposes other members' aggregate scores, so only leaders may read it.
+    await require_group_leader(db, group_id, tg["id"])
     t = await _get_table(db, table_id)
     if t.group_id != group_id: err(404, "Table not found")
-    p = await _get_or_create_period(db, t, period)
+    p, label = await _find_period(db, t, period)
+    if p is None:
+        return {"period": {"id": 0, "label": label}, "leaderboard": []}
     rows = (await db.execute(select(Entry, User.first_name).join(User, User.id == Entry.user_id).where(Entry.period_id == p.id))).all()
     by_user = {}
     for e, name in rows:
@@ -481,11 +543,21 @@ async def list_reminders(tg: dict = Depends(current_telegram_user), db: AsyncSes
     return [{"id": r.id, "text": r.text, "due_at": r.due_at.isoformat(), "recurrence": r.recurrence, "timezone": r.timezone, "status": r.status, "group_id": r.group_id, "target_user_id": r.target_user_id, "last_sent_at": r.last_sent_at.isoformat() if r.last_sent_at else None} for r in rows]
 
 
+async def _validate_reminder_target(db: AsyncSession, *, user_id: int, group_id: int | None, target_user_id: int | None) -> None:
+    if group_id is not None:
+        await require_group_leader(db, group_id, user_id)
+        if target_user_id is not None:
+            target = await db.scalar(select(GroupMember).where(GroupMember.group_id == group_id, GroupMember.user_id == target_user_id))
+            if not target:
+                err(422, "Reminder target must be a member of the group")
+    elif target_user_id is not None and target_user_id != user_id:
+        err(403, "Reminders can only target yourself")
+
+
 @app.post("/api/reminders")
 async def create_reminder(body: ReminderIn, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
     await get_or_create_user(db, tg)
-    if body.group_id:
-        await require_group_leader(db, body.group_id, tg["id"])
+    await _validate_reminder_target(db, user_id=tg["id"], group_id=body.group_id, target_user_id=body.target_user_id)
     r = Reminder(user_id=tg["id"], **body.model_dump()); db.add(r); await db.commit(); await db.refresh(r)
     return {"id": r.id, "text": r.text, "due_at": r.due_at.isoformat(), "recurrence": r.recurrence, "timezone": r.timezone, "status": r.status, "group_id": r.group_id, "target_user_id": r.target_user_id}
 
@@ -494,7 +566,14 @@ async def create_reminder(body: ReminderIn, tg: dict = Depends(current_telegram_
 async def patch_reminder(reminder_id: int, body: ReminderPatch, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
     r = await db.get(Reminder, reminder_id)
     if not r or r.user_id != tg["id"]: err(404, "Reminder not found")
-    for k, v in body.model_dump(exclude_none=True).items(): setattr(r, k, v)
+    changes = body.model_dump(exclude_none=True)
+    await _validate_reminder_target(
+        db,
+        user_id=tg["id"],
+        group_id=changes.get("group_id", r.group_id),
+        target_user_id=changes.get("target_user_id", r.target_user_id),
+    )
+    for k, v in changes.items(): setattr(r, k, v)
     await db.commit(); return {"id": r.id, "text": r.text, "due_at": r.due_at.isoformat(), "recurrence": r.recurrence, "timezone": r.timezone, "status": r.status, "group_id": r.group_id, "target_user_id": r.target_user_id}
 
 
@@ -522,7 +601,8 @@ async def invoice_link(body: InvoiceIn, tg: dict = Depends(current_telegram_user
         })
     data = resp.json()
     if not data.get("ok"):
-        err(502, f"Telegram error: {data}")
+        logger.warning("Telegram createInvoiceLink failed: %s", data.get("description", "unknown error"))
+        err(502, "Could not create the payment link right now")
     return {"url": data["result"]}
 
 
@@ -533,6 +613,8 @@ async def refund_payment(payment_id: int, tg: dict = Depends(current_telegram_us
     payment = await db.get(Payment, payment_id)
     if not payment:
         err(404, "Payment not found")
+    if payment.status == "refunded":
+        err(400, "Payment was already refunded")
     import httpx
     async with httpx.AsyncClient(timeout=20) as client:
         resp = await client.post(f"https://api.telegram.org/bot{settings().bot_token}/refundStarPayment", json={"user_id": payment.user_id, "telegram_payment_charge_id": payment.telegram_charge_id})
@@ -540,6 +622,12 @@ async def refund_payment(payment_id: int, tg: dict = Depends(current_telegram_us
         err(502, "Telegram refund failed")
     payment.status = "refunded"
     payment.refunded_at = datetime.now(timezone.utc)
+    still_paid = await db.scalar(select(Payment.id).where(Payment.user_id == payment.user_id, Payment.status == "paid", Payment.id != payment.id).limit(1))
+    if still_paid is None:
+        owner = await db.scalar(select(UserSettings).where(UserSettings.user_id == payment.user_id))
+        if owner:
+            owner.supporter_badge = False
+    await audit(db, actor_user_id=tg["id"], action="payment_refunded", details=str(payment.id))
     await db.commit()
     return {"refunded": True}
 
@@ -564,9 +652,40 @@ async def export_data(body: ExportIn, tg: dict = Depends(current_telegram_user),
     w = csv.writer(buf)
     w.writerow(["type", "id", "name", "value"])
     for s in payload["sections"]:
-        w.writerow(["section", s["id"], s["name"], s["color"]])
+        w.writerow(["section", s["id"], _csv_safe(s["name"]), s["color"]])
     for t in payload["tables"]:
-        w.writerow(["table", t["id"], t["title"], t["table_type"]])
+        w.writerow(["table", t["id"], _csv_safe(t["title"]), t["table_type"]])
     for td in payload["todos"]:
-        w.writerow(["todo", td["id"], td["title"], td["status"]])
+        w.writerow(["todo", td["id"], _csv_safe(td["title"]), td["status"]])
     return {"filename": "time-work-manager-export.csv", "content": buf.getvalue()}
+
+
+def _csv_safe(value: object) -> object:
+    """Neutralise spreadsheet formulas in user-supplied text cells."""
+    if isinstance(value, str) and value[:1] in {"=", "+", "-", "@", "\t", "\r"}:
+        return "'" + value
+    return value
+
+
+# Keep this catch-all the LAST route: every real API route above must win.
+@app.get("/{full_path:path}", include_in_schema=False)
+async def web_files(full_path: str):
+    """Serve files from the built Mini App (fonts, icons, manifest) with SPA fallback.
+
+    Unknown API paths must stay real 404s instead of silently returning index.html.
+    """
+    if full_path.startswith(("api/", "telegram/")) or full_path in {"health", "docs", "redoc", "openapi.json"}:
+        err(404, "Not Found")
+    root = _web_root()
+    root_resolved = root.resolve()
+    candidate = (root / full_path).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError:
+        err(404, "Not Found")
+    if candidate.is_file():
+        return FileResponse(candidate)
+    f = root / "index.html"
+    if f.is_file():
+        return FileResponse(f)
+    err(404, "Not Found")

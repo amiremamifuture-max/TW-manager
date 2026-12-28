@@ -10,7 +10,7 @@ from app.access import AccessError, join_by_token
 from app.config import settings
 from app.database import SessionLocal
 from app.i18n import t
-from app.models import Payment, Reminder, Todo, User, UserSettings
+from app.models import GroupMember, Payment, Reminder, Todo, User, UserSettings
 
 dp = Dispatcher()
 
@@ -123,8 +123,16 @@ async def commands(message: Message, bot: Bot):
             if len(rest) < 2 or "|" not in rest[1]:
                 await message.answer(t(lang, "remind_usage")); return
             text, when = [part.strip() for part in rest[1].split("|", 1)]
+            if not text:
+                await message.answer(t(lang, "remind_usage")); return
             try:
-                due = datetime.strptime(when, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                naive = datetime.strptime(when, "%Y-%m-%d %H:%M")
+                try:
+                    from zoneinfo import ZoneInfo
+                    zone = ZoneInfo(user.settings.timezone or "UTC")
+                except Exception:
+                    zone = timezone.utc
+                due = naive.replace(tzinfo=zone).astimezone(timezone.utc)
             except ValueError:
                 await message.answer(t(lang, "remind_bad_date")); return
             db.add(Reminder(user_id=user.id, text=text, due_at=due, timezone=user.settings.timezone, status="scheduled"))
@@ -148,7 +156,14 @@ async def reminder_action(callback: CallbackQuery, bot: Bot):
         reminder = await db.get(Reminder, reminder_id)
         user, _ = await ensure_user(db, callback.from_user)
         lang = lang_of(user)
-        if not reminder or reminder.user_id != callback.from_user.id:
+        allowed = bool(reminder) and reminder.user_id == callback.from_user.id
+        if reminder and not allowed:
+            if reminder.target_user_id == callback.from_user.id:
+                allowed = True
+            elif reminder.group_id and reminder.target_user_id is None:
+                member = await db.scalar(select(GroupMember).where(GroupMember.group_id == reminder.group_id, GroupMember.user_id == callback.from_user.id))
+                allowed = member is not None
+        if not reminder or not allowed:
             await callback.answer(t(lang, "not_found"), show_alert=True); return
         if action == "done":
             reminder.status = "done"
@@ -164,7 +179,19 @@ async def reminder_action(callback: CallbackQuery, bot: Bot):
 
 @dp.pre_checkout_query()
 async def pre_checkout(query: PreCheckoutQuery):
-    await query.answer(ok=True)
+    # Only approve invoices this bot created for a support payment in Stars.
+    amount = query.total_amount
+    ok = (
+        query.currency == "XTR"
+        and isinstance(query.invoice_payload, str)
+        and query.invoice_payload.startswith("support:")
+        and isinstance(amount, int)
+        and 1 <= amount <= 100000
+    )
+    if ok:
+        await query.answer(ok=True)
+    else:
+        await query.answer(ok=False, error_message="This invoice is not valid.")
 
 
 @dp.message(lambda m: m.successful_payment is not None)

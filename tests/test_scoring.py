@@ -62,3 +62,16 @@ def test_custom_grade_scale():
     bands = [GradeBand(Decimal('50'), 'PASS'), GradeBand(Decimal('0'), 'FAIL')]
     out = calculate([RowInput('1', '5')], rule(score_max='10'), bands)
     assert out['grade'] == 'PASS'
+
+
+def test_unnormalized_percent_uses_raw_total():
+    out = calculate([RowInput('2', '10'), RowInput('1', '5')], rule(normalize_percent=False))
+    assert out['total'] == '25.0000'
+    assert out['percent'] == '25.0000'
+
+
+def test_malformed_bands_and_bool_constants_rejected():
+    with pytest.raises(ValueError):
+        calculate([RowInput('1', '5')], rule(), [GradeBand(Decimal('50'), '')])
+    with pytest.raises(ValueError):
+        validate_formula('True + score')

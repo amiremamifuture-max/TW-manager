@@ -60,6 +60,16 @@ Never commit `.env` or bot tokens.
 
 Telegram does not allow localhost Mini Apps. Set `WEBAPP_URL` to a public HTTPS URL, or use a tunnel, before opening the Mini App in Telegram.
 
+### Local browser preview (no Telegram needed)
+
+For UI work you can open the Mini App in a normal desktop browser without Telegram:
+
+1. Set `DEV_USER_ID` to a numeric Telegram user ID to act as (for example `DEV_USER_ID=1`) in `.env` or the process environment. Leave it `0` in production.
+2. Start the API (`python -m uvicorn app.main:app --app-dir backend --reload`) and Vite (`npm run dev`).
+3. Open `http://localhost:5173`. When no `X-Telegram-Init-Data` header is sent and the request comes from loopback, the API signs you in as that preview user.
+
+The bypass only works when `DEV_USER_ID` is non-zero, only for requests from `127.0.0.1`/`localhost`, and never when an `X-Telegram-Init-Data` header is present. For a clean preview database use a dedicated `DATABASE_URL`, for example `sqlite+aiosqlite:///./dev_preview.db`. If `BOT_TOKEN` is set, leave it empty during preview so real reminders are not sent.
+
 Vite proxies `/api` and `/telegram` to `http://localhost:8000` during development. For a single-process production run, build the frontend with `npm run build`; FastAPI serves `dist/index.html` and `dist/assets/`.
 
 ## Bot setup
@@ -101,7 +111,9 @@ All user API routes except health, webhook, and static files require `X-Telegram
 - `/api/export`, `/api/me` deletion
 - `POST /telegram/webhook`, `GET /health`
 
-Group and table entries are always scoped to the authenticated Telegram user and the group/table ownership checks. Regular group members cannot read other members' entries or leaderboards containing them.
+`POST /telegram/webhook` refuses requests (503) until `WEBHOOK_SECRET` is configured, and then requires a constant-time match on `X-Telegram-Bot-Api-Secret-Token`.
+
+Group and table entries are always scoped to the authenticated Telegram user and the group/table ownership checks. Regular group members cannot read other members' entries or leaderboards containing them; only owners and co-leaders can read `/api/groups/{id}/leaderboard`. Reminders can target only yourself, or (for group leaders) a member of that group; the same rule is enforced on create and on edit.
 
 ## Scoring and validation
 

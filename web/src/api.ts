@@ -35,10 +35,45 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
-    const msg = typeof data === "object" && data && "detail" in data ? String((data as { detail: unknown }).detail) : `${res.status}`;
-    throw new ApiError(res.status, msg, data);
+    throw new ApiError(res.status, errorMessage(res.status, data), data);
   }
-  return data as T;
+  return normalizeInstants(data) as T;
+}
+
+/**
+ * SQLite drops the timezone from stored instants, so the API returns UTC times
+ * like "2026-12-28T06:30:00" without a "Z". Without it the browser would treat
+ * them as local time; mark zone-less date-times as UTC so every view shows the
+ * user's real local time.
+ */
+function normalizeInstants(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(normalizeInstants);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (typeof value === "string" && /(^|_)at$/.test(key) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
+      out[key] = `${value}Z`;
+    } else if (value && typeof value === "object") {
+      out[key] = normalizeInstants(value);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function errorMessage(status: number, data: unknown): string {
+  const detail = typeof data === "object" && data && "detail" in data ? (data as { detail: unknown }).detail : undefined;
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail) && detail.length) {
+    // FastAPI validation errors: turn the first item into a short readable sentence.
+    const first = detail[0] as { msg?: unknown; loc?: unknown };
+    const field = Array.isArray(first.loc) ? first.loc.filter((p) => p !== "body" && p !== "query" && p !== "path").join(".") : "";
+    const msg = typeof first.msg === "string" ? first.msg.replace(/^Value error,\s*/i, "") : "";
+    if (msg) return field ? `${field}: ${msg}` : msg;
+  }
+  if (status === 401) return "Session expired. Reopen the app from Telegram.";
+  return `Request failed (${status})`;
 }
 
 function qs(params: Record<string, string | number | undefined>) {
@@ -92,15 +127,9 @@ export const api = {
 
   groupTables: (id: number) => request<Table[]>(`/api/groups/${id}/tables`),
   createGroupTable: (id: number, body: Pick<Table, "title" | "table_type" | "period"> & Partial<Table>) => request<Table>(`/api/groups/${id}/tables`, { method: "POST", body: JSON.stringify(body) }),
-  groupEntries: async (id: number, tableId: number, period?: string) => {
-    const res = await request<{ period: TablePeriod; entries: TableEntry[] }>(`/api/groups/${id}/entries${qs({ table_id: tableId, period })}`);
-    return res.entries;
-  },
+  groupEntries: (id: number, tableId: number, period?: string) => request<{ period: TablePeriod; entries: TableEntry[] }>(`/api/groups/${id}/entries${qs({ table_id: tableId, period })}`),
   createGroupEntry: (id: number, tableId: number, body: Pick<TableEntry, "name" | "weight" | "score"> & Partial<TableEntry>) => request<TableEntry>(`/api/groups/${id}/entries${qs({ table_id: tableId })}`, { method: "POST", body: JSON.stringify(body) }),
-  leaderboard: async (id: number, tableId: number, period?: string) => {
-    const res = await request<{ period: TablePeriod; leaderboard: LeaderboardRow[] }>(`/api/groups/${id}/leaderboard${qs({ table_id: tableId, period })}`);
-    return res.leaderboard;
-  },
+  leaderboard: (id: number, tableId: number, period?: string) => request<{ period: TablePeriod; leaderboard: LeaderboardRow[] }>(`/api/groups/${id}/leaderboard${qs({ table_id: tableId, period })}`),
 
   reminders: () => request<Reminder[]>("/api/reminders"),
   createReminder: (body: Pick<Reminder, "text" | "due_at"> & Partial<Reminder>) => request<Reminder>("/api/reminders", { method: "POST", body: JSON.stringify(body) }),

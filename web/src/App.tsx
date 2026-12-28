@@ -1,30 +1,96 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "./api";
-import { Badge, BarChart, Button, Card, DonutChart, Empty, ErrorBox, Field, LineChart, SectionTitle, Spinner, Stat } from "./components";
+import { Badge, Button, Card, DonutChart, Drawer, Empty, ErrorBox, Field, IconButton, LineChart, SectionTitle, Spinner } from "./components";
+import {
+  addDays, dayLabel, dayNumber, isSameDay, minutesOfDay, minutesToClock, monthCells, monthOf, monthTitle,
+  relativeDayLabel, shiftMonth, startOfDay, startOfWeek, weekDates, weekRangeLabel, weekStartsOnFor, weekdayLong, weekdayShort,
+  type CalendarSystem,
+} from "./date";
 import { defaultSettings, formatNumber, isRtl, t } from "./i18n";
+import { Icon, type IconName } from "./icons";
 import { applyTelegramTheme, getInitData, openBotLink } from "./telegram";
 import type { Group, GroupMember, Lang, LeaderboardRow, Me, Reminder, Section, Settings, Tab, Table, TableEntry, TableResult, TableRule, Todo } from "./types";
+import { DayTimeline, MonthPlanner, TeamWeekStrip, WeekPlanner } from "./views";
 
 type Notice = { kind: "ok" | "err"; text: string } | null;
+type Tr = (key: string) => string;
+type N = (value: number | string) => string;
+type PersonalView = "day" | "week" | "month";
+
+type QuickState = {
+  mode: "new" | "edit";
+  type: "todo" | "reminder";
+  id?: number;
+  title: string;
+  notes: string;
+  date: string; // YYYY-MM-DD, local
+  time: string; // HH:MM, local; empty means "no time" for a task
+  recurrence: Reminder["recurrence"];
+  status?: Reminder["status"];
+};
 
 const PRESET_STARS = [50, 100, 250, 500];
-const SECTION_COLORS = ["#d7b46a", "#4ea8de", "#56c596", "#f28f6b", "#b084f5", "#f06b9a"];
+// Clay candy palette for sections / avatars (kept dark enough for white labels).
+const SECTION_COLORS = ["#6c5ce7", "#f2a93b", "#f25f7a", "#3d8bfd", "#1fae9b", "#f2884b"];
+const AVATAR_COLORS = ["#6c5ce7", "#2f6fd6", "#9c6208", "#d13a5a", "#128273", "#b85722"];
+const THEME_SWATCH: Record<"light" | "dark", { bg: string; ink: string }> = {
+  light: { bg: "#eef1ff", ink: "#6c5ce7" },
+  dark: { bg: "#171532", ink: "#a79bff" },
+};
+const TABLE_TYPES = ["tasks", "goals", "habits", "swot", "custom"] as const;
+const PERIODS = ["daily", "weekly", "monthly"] as const;
+const TYPE_KEY: Record<string, string> = { tasks: "typeTasks", goals: "typeGoals", habits: "typeHabits", swot: "typeSwot", custom: "typeCustom" };
+const PERIOD_KEY: Record<string, string> = { daily: "daily", weekly: "weekly", monthly: "monthly" };
+const RECURRENCE_KEY: Record<string, string> = { daily: "daily", weekly: "weekly", monthly: "monthly" };
+const STATUS_KEY: Record<string, string> = { scheduled: "statusScheduled", sent: "statusSent", done: "statusDone", snoozed: "statusSnoozed", failed: "statusFailed" };
+const MAX_STARS = 100000;
 
 function num(v: string, fallback = 0) {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
 }
+function pad2(v: number) {
+  return String(v).padStart(2, "0");
+}
+/** localStorage can throw inside restricted in-app webviews; never let that blank the app. */
+function readStore(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeStore(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable: the setting just won't persist */
+  }
+}
+function dateInputValue(d: Date) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+function timeInputValue(d: Date) {
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+/** Local date + time fields -> ISO instant, or null when the time is empty. */
+function localIso(date: string, time: string): string | null {
+  if (!time) return null;
+  const [y, m, d] = date.split("-").map(Number);
+  const [hh, mm] = time.split(":").map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return null;
+  return new Date(y, m - 1, d, hh, mm, 0, 0).toISOString();
+}
 function toLocalInput(v?: string | null) {
   if (!v) return "";
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return v.slice(0, 16);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${dateInputValue(d)}T${timeInputValue(d)}`;
 }
 function fromLocalInput(v: string) {
   if (!v) return undefined;
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? v : d.toISOString();
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 }
 function parseJson(text: string): unknown {
   if (!text.trim()) return undefined;
@@ -39,6 +105,25 @@ function download(name: string, content: string) {
   a.click();
   URL.revokeObjectURL(url);
 }
+function defaultReminderTime(dateStr: string): string {
+  const nowD = new Date();
+  if (dateStr === dateInputValue(nowD)) {
+    const next = new Date(nowD);
+    next.setHours(nowD.getHours() + 1, 0, 0, 0);
+    return timeInputValue(next);
+  }
+  return "09:00";
+}
+function roleKey(role?: string) {
+  return role === "owner" ? "owner" : role === "co_leader" ? "coLeader" : "member";
+}
+
+const filterDay = (iso: string | null | undefined, day: Date) => !!iso && isSameDay(new Date(iso), day);
+const byDue = (a: { due_at: string | null }, b: { due_at: string | null }) => {
+  const av = a.due_at ? new Date(a.due_at).getTime() : Number.MAX_SAFE_INTEGER;
+  const bv = b.due_at ? new Date(b.due_at).getTime() : Number.MAX_SAFE_INTEGER;
+  return av - bv;
+};
 
 export default function App() {
   const [loading, setLoading] = useState(true);
@@ -47,8 +132,12 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [tab, setTab] = useState<Tab>("personal");
   const [showSettings, setShowSettings] = useState(false);
-  const [onboarding, setOnboarding] = useState(() => localStorage.getItem("twm_onboarded") !== "1");
-  const [persianDigits, setPersianDigits] = useState(localStorage.getItem("persianDigits") === "1");
+  const [onboarding, setOnboarding] = useState(() => readStore("twm_onboarded") !== "1");
+  const [persianDigits, setPersianDigits] = useState(() => {
+    const stored = readStore("persianDigits");
+    return stored === null ? true : stored === "1";
+  });
+  const [now, setNow] = useState(() => new Date());
 
   const [sections, setSections] = useState<Section[]>([]);
   const [tables, setTables] = useState<Table[]>([]);
@@ -67,56 +156,84 @@ export default function App() {
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
   const [groupEntries, setGroupEntries] = useState<TableEntry[]>([]);
+  const [groupPeriodLabel, setGroupPeriodLabel] = useState("");
 
   const [busy, setBusy] = useState<string | null>(null);
+
+  const [selectedDate, setSelectedDate] = useState<Date>(() => startOfDay(new Date()));
+  const [personalView, setPersonalView] = useState<PersonalView>("day");
+  const [weekAnchor, setWeekAnchor] = useState<Date>(() => startOfDay(new Date()));
+  const [monthAnchor, setMonthAnchor] = useState<{ year: number; month: number } | null>(null);
+  const [teamWeekAnchor, setTeamWeekAnchor] = useState<Date>(() => startOfDay(new Date()));
+  const [teamDay, setTeamDay] = useState<Date>(() => startOfDay(new Date()));
+  const [quick, setQuick] = useState<QuickState | null>(null);
+  const [groupMode, setGroupMode] = useState<"create" | "join" | null>(null);
 
   const [sectionForm, setSectionForm] = useState({ name: "", color: SECTION_COLORS[0] });
   const [tableForm, setTableForm] = useState({ title: "", table_type: "custom" as Table["table_type"], period: "weekly" as Table["period"], section_id: "" });
   const [rulesText, setRulesText] = useState("{}");
   const [entryForm, setEntryForm] = useState({ name: "", weight: "1", score: "", description: "" });
-  const [todoForm, setTodoForm] = useState({ title: "", notes: "", due_at: "" });
   const [groupForm, setGroupForm] = useState({ name: "" });
   const [joinToken, setJoinToken] = useState("");
   const [inviteLink, setInviteLink] = useState("");
   const [groupTableForm, setGroupTableForm] = useState({ title: "", table_type: "custom" as Table["table_type"], period: "weekly" as Table["period"] });
   const [groupEntryForm, setGroupEntryForm] = useState({ name: "", weight: "1", score: "", description: "" });
-  const [reminderForm, setReminderForm] = useState({ text: "", due_at: "", recurrence: "once" as Reminder["recurrence"] });
+  const [teamReminderForm, setTeamReminderForm] = useState({ text: "", due_at: "", recurrence: "once" as Reminder["recurrence"] });
   const [stars, setStars] = useState(100);
-  const [customStars, setCustomStars] = useState("250");
+  const [customStars, setCustomStars] = useState("100");
   const [settingsDraft, setSettingsDraft] = useState<Settings>(defaultSettings());
 
   const lang: Lang = (settingsDraft.language || me?.settings.language || "en") as Lang;
-  const tr = (key: string) => t(lang, key);
+  const tr: Tr = (key: string) => t(lang, key);
   const rtl = isRtl(lang);
-  const n = (value: number | string) => formatNumber(value, lang, persianDigits);
+  const n: N = (value: number | string) => formatNumber(value, lang, persianDigits);
+  const calendar = (settingsDraft.calendar || "gregorian") as CalendarSystem;
+  const prevIcon: IconName = rtl ? "chevronRight" : "chevronLeft";
+  const nextIcon: IconName = rtl ? "chevronLeft" : "chevronRight";
+  const pctSign = lang === "fa" ? "٪" : "%";
+  const weekStartsOn = weekStartsOnFor(lang);
+  const today = startOfDay(now);
 
   useEffect(() => { document.documentElement.lang = lang; document.documentElement.dir = rtl ? "rtl" : "ltr"; }, [lang, rtl]);
   useEffect(() => { applyTelegramTheme(settingsDraft.theme); }, [settingsDraft.theme]);
-  useEffect(() => { localStorage.setItem("persianDigits", persianDigits ? "1" : "0"); }, [persianDigits]);
-  useEffect(() => { if (notice) { const id = setTimeout(() => setNotice(null), 2200); return () => clearTimeout(id); } }, [notice]);
+  useEffect(() => { writeStore("persianDigits", persianDigits ? "1" : "0"); }, [persianDigits]);
+  useEffect(() => { if (notice) { const id = setTimeout(() => setNotice(null), 2600); return () => clearTimeout(id); } }, [notice]);
+  useEffect(() => { const id = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(id); }, []);
+  useEffect(() => { setMonthAnchor(null); }, [calendar]);
+  useEffect(() => {
+    if (!quick && !showSettings) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (quick) setQuick(null);
+      else setShowSettings(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [quick, showSettings]);
 
   async function loadAll() {
     setLoading(true);
     setError(null);
     try {
       const initData = getInitData();
-      if (!initData) {
+      const host = window.location.hostname;
+      const localPreview = host === "localhost" || host === "127.0.0.1";
+      if (!initData && !localPreview) {
         setError(tr("signInError"));
         setLoading(false);
         return;
       }
       const meRes = await api.me();
       setMe(meRes);
-      const s = { ...defaultSettings(), ...meRes.settings };
-      setSettingsDraft(s);
+      setSettingsDraft({ ...defaultSettings(), ...meRes.settings });
       const [sec, tabls, tds, grps, rems] = await Promise.all([api.sections(), api.tables(), api.todos(), api.groups(), api.reminders()]);
       setSections(sec || []);
       setTables(tabls || []);
       setTodos(tds || []);
       setGroups(grps || []);
       setReminders(rems || []);
-      if (tabls?.[0] && !selectedTableId) setSelectedTableId(tabls[0].id);
-      if (grps?.[0] && !selectedGroupId) setSelectedGroupId(grps[0].id);
+      if (tabls?.[0]) setSelectedTableId((cur) => cur ?? tabls[0].id);
+      if (grps?.[0]) setSelectedGroupId((cur) => cur ?? grps[0].id);
     } catch (e) {
       setError(e instanceof Error ? e.message : tr("error"));
     } finally {
@@ -128,6 +245,8 @@ export default function App() {
 
   async function loadTableDetails(id: number) {
     try {
+      setTableEntries([]);
+      setTableResult(null);
       const [entries, result] = await Promise.all([api.tableEntries(id, resultPeriod || undefined), api.tableResult(id, resultPeriod || undefined).catch(() => null)]);
       setTableEntries(entries || []);
       setTableResult(result);
@@ -136,21 +255,41 @@ export default function App() {
     }
   }
   useEffect(() => { if (selectedTableId) void loadTableDetails(selectedTableId); }, [selectedTableId, resultPeriod]);
+  useEffect(() => { setInviteLink(""); }, [selectedGroupId]);
+
+  async function refreshMe() {
+    try {
+      const fresh = await api.me();
+      setMe(fresh);
+      setSettingsDraft((d) => ({ ...d, supporter_badge: fresh.settings.supporter_badge }));
+    } catch {
+      // Badge refresh is best-effort; keep the current screen if it fails.
+    }
+  }
 
   async function loadGroupDetails(id: number) {
     try {
-      const gt = await api.groupTables(id).catch(() => []);
-      setGroupTables(gt || []);
-      const tableId = selectedGroupTableId && gt?.some((t) => t.id === selectedGroupTableId) ? selectedGroupTableId : gt?.[0]?.id ?? null;
+      setGroupTables([]);
+      setMembers([]);
+      setLeaderboard([]);
+      setGroupEntries([]);
+      setGroupPeriodLabel("");
+      const gt = (await api.groupTables(id)) || [];
+      setGroupTables(gt);
+      // The selected table is resolved against the freshly loaded list.
+      const tableId = selectedGroupTableId && gt.some((x) => x.id === selectedGroupTableId) ? selectedGroupTableId : gt[0]?.id ?? null;
       if (tableId !== selectedGroupTableId) setSelectedGroupTableId(tableId);
+      const role = groups.find((g) => g.id === id)?.role;
+      const canSeeBoard = role === "owner" || role === "co_leader";
       const [m, lb, ge] = await Promise.all([
-        api.groupMembers(id).catch(() => []),
-        tableId ? api.leaderboard(id, tableId).catch(() => []) : Promise.resolve([]),
-        tableId ? api.groupEntries(id, tableId).catch(() => []) : Promise.resolve([])
+        api.groupMembers(id),
+        canSeeBoard && tableId ? api.leaderboard(id, tableId) : Promise.resolve(null),
+        tableId ? api.groupEntries(id, tableId) : Promise.resolve(null),
       ]);
       setMembers(m || []);
-      setLeaderboard(lb || []);
-      setGroupEntries(ge || []);
+      setLeaderboard(lb?.leaderboard || []);
+      setGroupEntries(ge?.entries || []);
+      setGroupPeriodLabel(lb?.period?.label || ge?.period?.label || "");
     } catch (e) {
       setNotice({ kind: "err", text: e instanceof Error ? e.message : tr("error") });
     }
@@ -177,529 +316,1472 @@ export default function App() {
     if (res) {
       const merged = { ...settingsDraft, ...res.settings };
       setSettingsDraft(merged);
-      setMe((m) => m ? { ...m, settings: { ...m.settings, ...merged } } : m);
+      setMe((m) => (m ? { ...m, settings: { ...m.settings, ...merged } } : m));
       applyTelegramTheme(merged.theme);
       if (markOnboarded) {
-        localStorage.setItem("twm_onboarded", "1");
+        writeStore("twm_onboarded", "1");
         setOnboarding(false);
       }
     }
   }
 
-  const selectedTable = useMemo(() => tables.find((x) => x.id === selectedTableId) || null, [tables, selectedTableId]);
-  const selectedGroup = useMemo(() => groups.find((x) => x.id === selectedGroupId) || null, [groups, selectedGroupId]);
-  const trendValues = tableResult?.result?.items?.length ? tableResult.result.items.map((e) => Number(e.score || 0) * Number(e.weight || 1)) : tableEntries.slice(-8).map((e) => Number(e.score || 0));
-  const doneCount = todos.filter((x) => x.status === "done").length;
+  function closeSettings() {
+    setShowSettings(false);
+    if (me) setSettingsDraft({ ...defaultSettings(), ...me.settings });
+  }
 
-  if (loading) return <div className="min-h-screen flex items-center justify-center p-6"><Spinner label={t(settingsDraft.language, "loading")} /></div>;
-  if (error) return <div className="min-h-screen flex items-center justify-center p-6"><div className="max-w-md w-full"><ErrorBox message={error} retryLabel={t(settingsDraft.language, "retry")} onRetry={() => void loadAll()} /></div></div>;
-  const header = (
-    <div className="flex items-center justify-between gap-3 mb-4">
-      <div>
-        <div className="text-xs uppercase tracking-[0.2em] text-[var(--gold)]">{tr("overview")}</div>
-        <h1 className="text-2xl font-bold">{tr("appName")}</h1>
-        <div className="muted text-sm">{me?.first_name ? `${tr("you")}: ${me.first_name}` : ""} {me?.settings.supporter_badge ? "• ⭐" : ""}</div>
+  /* ---------------------------------------------------------------- quick sheet */
+  function openNew(type: "todo" | "reminder", dateStr: string, time?: string) {
+    setQuick({
+      mode: "new", type, title: "", notes: "", date: dateStr,
+      time: time ?? (type === "reminder" ? defaultReminderTime(dateStr) : ""),
+      recurrence: "once",
+    });
+  }
+  function openTodo(todo: Todo) {
+    const d = todo.due_at ? new Date(todo.due_at) : null;
+    setQuick({
+      mode: "edit", type: "todo", id: todo.id, title: todo.title, notes: todo.notes || "",
+      date: dateInputValue(d || selectedDate), time: d ? timeInputValue(d) : "", recurrence: "once",
+    });
+  }
+  function openReminder(r: Reminder) {
+    const d = new Date(r.due_at);
+    setQuick({
+      mode: "edit", type: "reminder", id: r.id, title: r.text, notes: "",
+      date: dateInputValue(d), time: timeInputValue(d), recurrence: r.recurrence, status: r.status,
+    });
+  }
+
+  async function toggleTodo(todo: Todo) {
+    const next = todo.status === "done" ? "open" : "done";
+    const updated = await run(`todo-${todo.id}`, () => api.patchTodo(todo.id, { status: next }));
+    if (updated) setTodos((v) => v.map((x) => (x.id === todo.id ? { ...x, ...updated } : x)));
+  }
+
+  async function saveQuick() {
+    if (!quick || !quick.title.trim()) return;
+    const title = quick.title.trim();
+    const due = localIso(quick.date, quick.time);
+    if (quick.type === "todo") {
+      if (quick.mode === "edit") {
+        const current = todos.find((x) => x.id === quick.id);
+        if (current?.due_at && !quick.time) {
+          setNotice({ kind: "err", text: tr("timeNeededTodo") });
+          return;
+        }
+      }
+      if (quick.mode === "new") {
+        const created = await run("quick", () => api.createTodo({ title, notes: quick.notes.trim() || undefined, due_at: due, priority: "medium", status: "open" }), tr("saved"));
+        if (created) {
+          setTodos((v) => [...v, created]);
+          setQuick(null);
+        }
+      } else {
+        const id = quick.id as number;
+        const updated = await run("quick", () => api.patchTodo(id, { title, notes: quick.notes.trim(), ...(due ? { due_at: due } : {}) }), tr("saved"));
+        if (updated) {
+          setTodos((v) => v.map((x) => (x.id === id ? { ...x, ...updated } : x)));
+          setQuick(null);
+        }
+      }
+      return;
+    }
+    if (!due) {
+      setNotice({ kind: "err", text: tr("timeNeeded") });
+      return;
+    }
+    if (quick.mode === "new") {
+      const created = await run("quick", () => api.createReminder({ text: title, due_at: due, recurrence: quick.recurrence, timezone: settingsDraft.timezone || "UTC" }), tr("saved"));
+      if (created) {
+        setReminders((v) => [created, ...v]);
+        setQuick(null);
+      }
+    } else {
+      const id = quick.id as number;
+      const updated = await run("quick", () => api.patchReminder(id, { text: title, due_at: due, recurrence: quick.recurrence }), tr("saved"));
+      if (updated) {
+        setReminders((v) => v.map((x) => (x.id === id ? { ...x, ...updated } : x)));
+        setQuick(null);
+      }
+    }
+  }
+
+  async function deleteQuick() {
+    if (!quick || quick.mode !== "edit" || quick.id == null) return;
+    const id = quick.id;
+    if (quick.type === "todo") {
+      const ok = await run("quick", async () => { await api.deleteTodo(id); return true; }, tr("deleted"));
+      if (ok) {
+        setTodos((v) => v.filter((x) => x.id !== id));
+        setQuick(null);
+      }
+    } else {
+      const ok = await run("quick", async () => { await api.deleteReminder(id); return true; }, tr("deleted"));
+      if (ok) {
+        setReminders((v) => v.filter((x) => x.id !== id));
+        setQuick(null);
+      }
+    }
+  }
+
+  async function quickReminderDone() {
+    if (!quick || quick.type !== "reminder" || quick.id == null) return;
+    const id = quick.id;
+    const updated = await run("quick", () => api.patchReminder(id, { status: "done" }), tr("saved"));
+    if (updated) {
+      setReminders((v) => v.map((x) => (x.id === id ? { ...x, ...updated } : x)));
+      setQuick(null);
+    }
+  }
+
+  /* ---------------------------------------------------------------- sections & tables */
+  async function createSection() {
+    if (!sectionForm.name.trim()) return;
+    const created = await run("add-section", () => api.createSection({ name: sectionForm.name.trim(), color: sectionForm.color }), tr("saved"));
+    if (created) {
+      setSections((v) => [...v, created]);
+      setSectionForm({ name: "", color: SECTION_COLORS[(sections.length + 1) % SECTION_COLORS.length] });
+    }
+  }
+
+  async function deleteSection(id: number) {
+    const ok = await run(`del-sec-${id}`, async () => { await api.deleteSection(id); return true; }, tr("deleted"));
+    if (ok) setSections((v) => v.filter((x) => x.id !== id));
+  }
+
+  async function createTable() {
+    if (!tableForm.title.trim()) return;
+    const created = await run("add-table", () => api.createTable({
+      title: tableForm.title.trim(), table_type: tableForm.table_type, period: tableForm.period,
+      section_id: tableForm.section_id ? Number(tableForm.section_id) : undefined,
+    }), tr("saved"));
+    if (created) {
+      setTables((v) => [...v, created]);
+      setTableForm({ title: "", table_type: "custom", period: "weekly", section_id: "" });
+      setRulesText(JSON.stringify(created.rule || {}, null, 2));
+      setSelectedTableId(created.id);
+    }
+  }
+
+  async function deleteTable(tbl: Table) {
+    const ok = await run("del-table", async () => { await api.deleteTable(tbl.id); return true; }, tr("deleted"));
+    if (ok) {
+      setTables((v) => v.filter((x) => x.id !== tbl.id));
+      if (selectedTableId === tbl.id) {
+        setSelectedTableId(null);
+        setTableEntries([]);
+        setTableResult(null);
+      }
+    }
+  }
+
+  async function saveRules() {
+    if (!selectedTable) return;
+    let rules: unknown;
+    try {
+      rules = parseJson(rulesText);
+    } catch {
+      setNotice({ kind: "err", text: tr("invalidJson") });
+      return;
+    }
+    const id = selectedTable.id;
+    const updated = await run("save-rules", () => api.patchTableRules(id, (rules ?? {}) as TableRule), tr("saved"));
+    if (updated) {
+      setTables((v) => v.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)));
+      await loadTableDetails(id);
+    }
+  }
+
+  async function addEntry() {
+    if (!selectedTable || !entryForm.name.trim()) return;
+    const id = selectedTable.id;
+    const created = await run("add-entry", () => api.createTableEntry(id, {
+      name: entryForm.name.trim(), weight: entryForm.weight || "1", score: entryForm.score || "0", description: entryForm.description,
+    }), tr("saved"));
+    if (created) {
+      setEntryForm({ name: "", weight: "1", score: "", description: "" });
+      await loadTableDetails(id);
+    }
+  }
+
+  async function deleteEntry(entry: TableEntry) {
+    const ok = await run(`del-entry-${entry.id}`, async () => { await api.deleteEntry(entry.id); return true; }, tr("deleted"));
+    if (ok && selectedTable) {
+      setTableEntries((v) => v.filter((x) => x.id !== entry.id));
+      await loadTableDetails(selectedTable.id);
+    }
+  }
+
+  /* ---------------------------------------------------------------- team */
+  async function createGroup() {
+    if (!groupForm.name.trim()) return;
+    const g = await run("create-group", () => api.createGroup({ name: groupForm.name.trim() }), tr("saved"));
+    if (g) {
+      setGroups((v) => [...v, g]);
+      setSelectedGroupId(g.id);
+      setGroupForm({ name: "" });
+      setGroupMode(null);
+    }
+  }
+
+  async function joinGroup() {
+    if (!joinToken.trim()) return;
+    const g = await run("join-group", () => api.joinInvite(joinToken.trim()), tr("saved"));
+    if (g) {
+      setGroups((v) => (v.some((x) => x.id === g.id) ? v : [...v, g]));
+      setSelectedGroupId(g.id);
+      setJoinToken("");
+      setGroupMode(null);
+    }
+  }
+
+  async function createGroupTable() {
+    if (!selectedGroup || !groupTableForm.title.trim()) return;
+    const created = await run("group-table", () => api.createGroupTable(selectedGroup.id, {
+      title: groupTableForm.title.trim(), table_type: groupTableForm.table_type, period: groupTableForm.period,
+    }), tr("saved"));
+    if (created) {
+      setGroupTableForm({ title: "", table_type: "custom", period: "weekly" });
+      setSelectedGroupTableId(created.id);
+      await loadGroupDetails(selectedGroup.id);
+    }
+  }
+
+  async function addGroupEntry() {
+    if (!selectedGroup || !selectedGroupTableId || !groupEntryForm.name.trim()) return;
+    const created = await run("group-entry", () => api.createGroupEntry(selectedGroup.id, selectedGroupTableId, {
+      name: groupEntryForm.name.trim(), weight: groupEntryForm.weight || "1", score: groupEntryForm.score || "0", description: groupEntryForm.description,
+    }), tr("saved"));
+    if (created) {
+      setGroupEntryForm({ name: "", weight: "1", score: "", description: "" });
+      await loadGroupDetails(selectedGroup.id);
+    }
+  }
+
+  async function makeInvite() {
+    if (!selectedGroup) return;
+    const r = await run("invite", () => api.createInvite(selectedGroup.id, { expires_in_hours: 72, max_uses: 50 }), tr("saved"));
+    if (r) setInviteLink(r.link);
+  }
+
+  async function createTeamReminder() {
+    if (!selectedGroup || !isLeader || !teamReminderForm.text.trim()) return;
+    const due = fromLocalInput(teamReminderForm.due_at);
+    if (!due) return;
+    const created = await run("team-reminder", () => api.createReminder({
+      text: teamReminderForm.text.trim(), due_at: due, recurrence: teamReminderForm.recurrence,
+      timezone: settingsDraft.timezone || "UTC", group_id: selectedGroup.id,
+    }), tr("saved"));
+    if (created) {
+      setReminders((v) => [created, ...v]);
+      setTeamReminderForm({ text: "", due_at: "", recurrence: "once" });
+    }
+  }
+
+  async function changeMemberRole(groupId: number, userId: number, role: "co_leader" | "member") {
+    const updated = await run(`role-${userId}`, () => api.patchMember(groupId, userId, { role }), tr("saved"));
+    if (updated) {
+      setMembers((v) => v.map((x) => (x.user_id === userId ? { ...x, role: updated.role } : x)));
+      // The role I just changed may unlock or lock the leaderboard for myself.
+      if (me && userId === me.id) {
+        setGroups((v) => v.map((g) => (g.id === groupId ? { ...g, role: updated.role } : g)));
+      }
+    }
+  }
+
+  async function removeMember(groupId: number, userId: number) {
+    const ok = await run(`del-member-${userId}`, async () => { await api.deleteMember(groupId, userId); return true; }, tr("deleted"));
+    if (ok) setMembers((v) => v.filter((x) => x.user_id !== userId));
+  }
+
+  /* ---------------------------------------------------------------- reminders & support */
+  async function setReminderStatus(r: Reminder, status: Reminder["status"]) {
+    const updated = await run(`rem-${r.id}`, () => api.patchReminder(r.id, { status }), tr("saved"));
+    if (updated) setReminders((v) => v.map((x) => (x.id === r.id ? { ...x, ...updated } : x)));
+  }
+
+  async function snoozeReminder(r: Reminder) {
+    const next = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const updated = await run(`snooze-${r.id}`, () => api.patchReminder(r.id, { due_at: next, status: "snoozed" }), tr("saved"));
+    if (updated) setReminders((v) => v.map((x) => (x.id === r.id ? { ...x, ...updated } : x)));
+  }
+
+  async function deleteReminder(r: Reminder) {
+    const ok = await run(`del-rem-${r.id}`, async () => { await api.deleteReminder(r.id); return true; }, tr("deleted"));
+    if (ok) setReminders((v) => v.filter((x) => x.id !== r.id));
+  }
+
+  async function exportFile(format: "json" | "csv") {
+    const r = await run(`export-${format}`, () => api.exportData(format), tr("download"));
+    if (r) download(r.filename || `export.${format}`, r.content);
+  }
+
+  async function makeInvoice() {
+    const amount = Math.min(MAX_STARS, Math.max(1, Math.floor(stars)));
+    const r = await run("invoice", () => api.invoiceLink(amount));
+    if (!r?.url) return;
+    const tg = (window as unknown as { Telegram?: { WebApp?: { openInvoice?: (url: string, cb?: (s: string) => void) => void; openLink?: (url: string) => void } } }).Telegram?.WebApp;
+    if (tg?.openInvoice) {
+      tg.openInvoice(r.url, (status) => {
+        if (status === "paid") {
+          setNotice({ kind: "ok", text: tr("invoicePaid") });
+          void refreshMe();
+        }
+      });
+    } else if (tg?.openLink) tg.openLink(r.url);
+    else window.open(r.url, "_blank");
+  }
+
+  async function deleteMe() {
+    if (!window.confirm(tr("deleteConfirm"))) return;
+    const ok = await run("delete-me", async () => { await api.deleteMe(); return true; });
+    if (ok) window.location.reload();
+  }
+
+  if (loading) {
+    return (
+      <div className="app">
+        <div className="app-col" style={{ paddingTop: 110 }}><Spinner label={t(settingsDraft.language, "loading")} /></div>
       </div>
-      <Button variant="secondary" onClick={() => setShowSettings((v) => !v)}>{tr("settings")}</Button>
+    );
+  }
+  if (error) {
+    return (
+      <div className="app">
+        <div className="app-col" style={{ paddingTop: 90 }}>
+          <ErrorBox message={error} retryLabel={t(settingsDraft.language, "retry")} onRetry={() => void loadAll()} />
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------------------------------------------------------- derived view data */
+  const selectedTable = tables.find((x) => x.id === selectedTableId) || null;
+  const selectedGroup = groups.find((x) => x.id === selectedGroupId) || null;
+  const isLeader = selectedGroup?.role === "owner" || selectedGroup?.role === "co_leader";
+  const selectedGroupTable = groupTables.find((x) => x.id === selectedGroupTableId) || null;
+  const trendValues = tableResult?.result?.items?.length
+    ? tableResult.result.items.map((e) => Number(e.score || 0) * Number(e.weight || 1))
+    : tableEntries.slice(-8).map((e) => Number(e.score || 0));
+  const doneCount = todos.filter((x) => x.status === "done").length;
+  const isToday = isSameDay(selectedDate, today);
+
+  const dueLabel = (iso: string) => {
+    const d = new Date(iso);
+    const base = isSameDay(d, today) ? "" : `${dayLabel(d, lang, calendar, n)} · `;
+    return `${base}${n(minutesToClock(minutesOfDay(d)))}`;
+  };
+
+  async function deleteTodo(todo: Todo) {
+    const ok = await run(`del-todo-${todo.id}`, async () => { await api.deleteTodo(todo.id); return true; }, tr("deleted"));
+    if (ok) setTodos((v) => v.filter((x) => x.id !== todo.id));
+  }
+
+  const renderTodoRow = (todo: Todo) => {
+    const late = todo.status === "open" && !!todo.due_at && new Date(todo.due_at).getTime() < now.getTime();
+    return (
+      <div key={todo.id} className={`task-row ${todo.status === "done" ? "done" : ""}`}>
+        <button
+          type="button"
+          className={`tick ${todo.status === "done" ? "on" : ""}`}
+          aria-label={todo.status === "done" ? tr("markOpen") : tr("markDone")}
+          aria-pressed={todo.status === "done"}
+          onClick={() => void toggleTodo(todo)}
+        >
+          <Icon name="check" size={15} />
+        </button>
+        <button type="button" className="task-open" onClick={() => openTodo(todo)}>
+          <span className="task-title">{todo.title}</span>
+          <span className="task-meta">
+            <span className={`num ${late ? "late" : ""}`}>{todo.due_at ? dueLabel(todo.due_at) : tr("noTimeSet")}</span>
+            {todo.notes ? <span>· {todo.notes}</span> : null}
+          </span>
+        </button>
+        <span className="task-actions">
+          <IconButton icon="trash" tone="danger" className="sm" label={`${tr("delete")} ${todo.title}`} onClick={() => void deleteTodo(todo)} />
+        </span>
+      </div>
+    );
+  };
+
+  /* ---------------------------------------------------------------- onboarding & settings */
+  const onboardingScreen = (
+    <div className="welcome">
+      <div className="welcome-art" aria-hidden="true">
+        <span className="sun" />
+        <span className="ridge two" />
+        <span className="ridge" />
+        <span className="marks"><i /><i /><i /></span>
+      </div>
+      <div>
+        <h1>{tr("welcomeTitle")}</h1>
+        <p style={{ marginTop: 6 }}>{tr("welcomeBody")}</p>
+      </div>
+      <Field label={tr("language")}>
+        <div className="tile-row">
+          {(["fa", "en"] as const).map((v) => (
+            <button key={v} type="button" className="tile-btn" aria-pressed={settingsDraft.language === v} onClick={() => setSettingsDraft({ ...settingsDraft, language: v })}>
+              <Icon name="globe" size={18} />{tr(v === "en" ? "english" : "persian")}
+            </button>
+          ))}
+        </div>
+      </Field>
+      <Field label={tr("theme")}>
+        <div className="tile-row">
+          {(["light", "dark"] as const).map((v) => (
+            <button key={v} type="button" className="tile-btn" aria-pressed={settingsDraft.theme === v} onClick={() => setSettingsDraft({ ...settingsDraft, theme: v })}>
+              <span className="sw" style={{ background: THEME_SWATCH[v].bg }}>
+                <Icon name={v === "light" ? "sun" : "moon"} size={15} style={{ color: THEME_SWATCH[v].ink }} />
+              </span>
+              {tr(v)}
+            </button>
+          ))}
+        </div>
+      </Field>
+      <Button block onClick={() => void saveSettings(undefined, true)} disabled={busy === "settings"}>
+        {busy === "settings" ? tr("loading") : tr("start")}
+      </Button>
     </div>
   );
 
-  const onboardingCard = onboarding && (
-    <Card className="mb-4 border-[var(--gold)]/40">
-      <SectionTitle title={tr("onboardingTitle")} />
-      <p className="muted text-sm mb-4">{tr("onboardingBody")}</p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Field label={tr("language")}>
-          <div className="grid grid-cols-2 gap-2">
-            {(["en", "fa"] as const).map((value) => (
-              <Button key={value} variant={settingsDraft.language === value ? "primary" : "secondary"} className="w-full" onClick={() => setSettingsDraft({ ...settingsDraft, language: value })}>
-                {tr(value === "en" ? "english" : "persian")}
-              </Button>
-            ))}
+  const settingsSheet = showSettings ? (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSettings(); }}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div className="sheet-grab" />
+        <div className="sheet-head">
+          <div>
+            <h2 id="settings-title">{tr("settings")}</h2>
+            <p className="sheet-sub">{tr("settingsHint")}</p>
           </div>
-        </Field>
-        <Field label={tr("theme")}>
-          <div className="grid grid-cols-2 gap-2">
-            {(["light", "dark"] as const).map((value) => (
-              <Button key={value} variant={settingsDraft.theme === value ? "primary" : "secondary"} className="w-full" onClick={() => setSettingsDraft({ ...settingsDraft, theme: value })}>
-                {tr(value)}
-              </Button>
-            ))}
-          </div>
-        </Field>
-      </div>
-      <div className="mt-4 flex gap-2">
-        <Button onClick={() => void saveSettings(undefined, true)} disabled={busy === "settings"}>{busy === "settings" ? tr("loading") : tr("continue")}</Button>
-      </div>
-    </Card>
-  );
-
-  const settingsPanel = showSettings && (
-    <Card className="mb-4">
-      <SectionTitle title={tr("settings")} action={<Button variant="secondary" onClick={() => setShowSettings(false)}>{tr("close")}</Button>} />
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Field label={tr("language")}>
-          <div className="grid grid-cols-2 gap-2">
-            {(["en", "fa"] as const).map((value) => (
-              <Button key={value} variant={settingsDraft.language === value ? "primary" : "secondary"} className="w-full" onClick={() => setSettingsDraft({ ...settingsDraft, language: value })}>
-                {tr(value === "en" ? "english" : "persian")}
-              </Button>
-            ))}
-          </div>
-        </Field>
-        <Field label={tr("theme")}>
-          <div className="grid grid-cols-2 gap-2">
-            {(["light", "dark"] as const).map((value) => (
-              <Button key={value} variant={settingsDraft.theme === value ? "primary" : "secondary"} className="w-full" onClick={() => setSettingsDraft({ ...settingsDraft, theme: value })}>
-                {tr(value)}
-              </Button>
-            ))}
-          </div>
-        </Field>
-        <Field label={tr("timezone")}>
-          <input value={settingsDraft.timezone} onChange={(e) => setSettingsDraft({ ...settingsDraft, timezone: e.target.value })} placeholder={tr("timezonePlaceholder")} />
-        </Field>
-        <Field label={tr("calendar")}>
-          <select value={settingsDraft.calendar} onChange={(e) => setSettingsDraft({ ...settingsDraft, calendar: e.target.value as "gregorian" | "jalali" })}>
-            <option value="gregorian">{tr("gregorian")}</option>
-            <option value="jalali">{tr("jalali")}</option>
-          </select>
-        </Field>
-      </div>
-      <div className="mt-4 flex flex-wrap gap-4 items-center">
-        <label className="flex items-center gap-2 text-sm text-[var(--text)] m-0">
-          <input type="checkbox" style={{ width: 18, height: 18 }} checked={settingsDraft.notifications_enabled} onChange={(e) => setSettingsDraft({ ...settingsDraft, notifications_enabled: e.target.checked })} />
-          {tr("notifications")}
-        </label>
-        <label className="flex items-center gap-2 text-sm text-[var(--text)] m-0">
-          <input type="checkbox" style={{ width: 18, height: 18 }} checked={persianDigits} onChange={(e) => setPersianDigits(e.target.checked)} />
-          {tr("persianDigits")}
-        </label>
-        <span className="chip">{rtl ? tr("rtl") : "LTR"}</span>
-      </div>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <Button onClick={() => void saveSettings()} disabled={busy === "settings"}>{busy === "settings" ? tr("loading") : tr("save")}</Button>
-        <Button variant="secondary" onClick={() => void run("export-json", async () => { const r = await api.exportData("json"); download(r.filename || "export.json", r.content); }, tr("download"))}>{tr("exportJson")}</Button>
-        <Button variant="secondary" onClick={() => void run("export-csv", async () => { const r = await api.exportData("csv"); download(r.filename || "export.csv", r.content); }, tr("download"))}>{tr("exportCsv")}</Button>
-        <Button variant="danger" onClick={() => { if (window.confirm(tr("deleteConfirm"))) void run("delete-me", async () => { await api.deleteMe(); window.location.reload(); }); }}>{tr("deleteMyData")}</Button>
-      </div>
-    </Card>
-  );
-  const personal = (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
-        <Stat label={tr("sections")} value={sections.length} lang={lang} persianDigits={persianDigits} />
-        <Stat label={tr("todos")} value={`${n(doneCount)}/${n(todos.length)}`} lang={lang} persianDigits={persianDigits} />
-      </div>
-
-      <Card>
-        <SectionTitle title={tr("sections")} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-          <Field label={tr("name")}><input value={sectionForm.name} onChange={(e) => setSectionForm({ ...sectionForm, name: e.target.value })} /></Field>
-          <Field label={tr("color")}>
-            <div className="flex flex-wrap gap-2">
-              {SECTION_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  aria-label={`${tr("color")} ${color}`}
-                  title={color}
-                  onClick={() => setSectionForm({ ...sectionForm, color })}
-                  className={`w-9 h-9 rounded-full border-2 transition-transform ${sectionForm.color === color ? "border-[var(--text)] scale-110" : "border-transparent hover:scale-105"}`}
-                  style={{ background: color }}
-                />
+          <IconButton icon="x" label={tr("close")} onClick={closeSettings} />
+        </div>
+        <div className="form-grid">
+          <Field label={tr("language")}>
+            <div className="tile-row">
+              {(["fa", "en"] as const).map((v) => (
+                <button key={v} type="button" className="tile-btn" aria-pressed={settingsDraft.language === v} onClick={() => setSettingsDraft({ ...settingsDraft, language: v })}>
+                  <Icon name="globe" size={18} />{tr(v === "en" ? "english" : "persian")}
+                </button>
               ))}
             </div>
           </Field>
-        </div>
-        <Button onClick={() => void run("add-section", async () => { if (!sectionForm.name.trim()) return; const created = await api.createSection({ name: sectionForm.name.trim(), color: sectionForm.color }); setSections((v) => [...v, created]); setSectionForm({ name: "", color: SECTION_COLORS[sections.length % SECTION_COLORS.length] }); }, tr("saved"))} disabled={busy === "add-section"}>{tr("addSection")}</Button>
-        <div className="mt-4 space-y-2">
-          {sections.length === 0 ? <Empty text={tr("empty")} /> : sections.map((s) => (
-            <div key={s.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[var(--card2)]">
-              <div className="flex items-center gap-2"><span className="w-3 h-3 rounded-full shrink-0" style={{ background: s.color || "var(--gold)" }} /><span className="font-medium">{s.name}</span></div>
-              <Button variant="danger" onClick={() => void run(`del-sec-${s.id}`, async () => { await api.deleteSection(s.id); setSections((v) => v.filter((x) => x.id !== s.id)); }, tr("deleted"))}>{tr("delete")}</Button>
+          <Field label={tr("theme")}>
+            <div className="tile-row">
+              {(["light", "dark"] as const).map((v) => (
+                <button key={v} type="button" className="tile-btn" aria-pressed={settingsDraft.theme === v} onClick={() => setSettingsDraft({ ...settingsDraft, theme: v })}>
+                  <span className="sw" style={{ background: v === "light" ? "#f6efe2" : "#0e1a1c" }}>
+                    <Icon name={v === "light" ? "sun" : "moon"} size={15} style={{ color: v === "light" ? "#0f766e" : "#36bfae" }} />
+                  </span>
+                  {tr(v)}
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
-      </Card>
-
-      <Card>
-        <SectionTitle title={tr("tables")} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-          <Field label={tr("tableName")}><input value={tableForm.title} onChange={(e) => setTableForm({ ...tableForm, title: e.target.value })} /></Field>
-          <Field label={tr("sectionOptional")}>
-            <select value={tableForm.section_id} onChange={(e) => setTableForm({ ...tableForm, section_id: e.target.value })}>
-              <option value="">{tr("none")}</option>
-              {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
           </Field>
-          <Field label={tr("kind")}>
-            <select value={tableForm.table_type} onChange={(e) => setTableForm({ ...tableForm, table_type: e.target.value as Table["table_type"] })}>
-              {["tasks", "goals", "habits", "swot", "custom"].map((v) => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </Field>
-          <Field label={tr("period")}>
-            <select value={tableForm.period} onChange={(e) => setTableForm({ ...tableForm, period: e.target.value as Table["period"] })}>
-              {["daily", "weekly", "monthly"].map((v) => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </Field>
-        </div>
-        <Button onClick={() => void run("add-table", async () => {
-          if (!tableForm.title.trim()) return;
-          const created = await api.createTable({ title: tableForm.title.trim(), table_type: tableForm.table_type, period: tableForm.period, section_id: tableForm.section_id ? Number(tableForm.section_id) : undefined });
-          setTables((v) => [...v, created]); setTableForm({ title: "", table_type: "custom", period: "weekly", section_id: "" }); setSelectedTableId(created.id); setRulesText(JSON.stringify(created.rule || {}, null, 2));
-        }, tr("saved"))}>{tr("addTable")}</Button>
-
-        <div className="mt-4 grid grid-cols-1 gap-2">
-          {tables.length === 0 ? <Empty text={tr("empty")} /> : tables.map((tbl) => (
-            <button key={tbl.id} onClick={() => { setSelectedTableId(tbl.id); setRulesText(JSON.stringify(tbl.rule || {}, null, 2)); }} className={`text-left p-3 rounded-xl border ${selectedTableId === tbl.id ? "border-[var(--gold)] bg-[rgba(215,180,106,0.08)]" : "border-[var(--border)] bg-[var(--card2)]"}`}>
-              <div className="flex items-center justify-between gap-2"><span className="font-medium">{tbl.title}</span><Badge tone="muted">{tbl.table_type}</Badge></div>
-              <div className="muted text-xs mt-1">{tbl.period}</div>
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      {selectedTable && (
-        <Card>
-          <SectionTitle title={`${tr("manage")}: ${selectedTable.title}`} action={<Button variant="danger" onClick={() => void run("del-table", async () => { await api.deleteTable(selectedTable.id); setTables((v) => v.filter((x) => x.id !== selectedTable.id)); setSelectedTableId(null); }, tr("deleted"))}>{tr("delete")}</Button>} />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-            <Field label={tr("rules")}>
-              <textarea rows={5} value={rulesText} onChange={(e) => setRulesText(e.target.value)} />
+          <div className="sheet-grid">
+            <Field label={tr("timezone")}>
+              <input value={settingsDraft.timezone} onChange={(e) => setSettingsDraft({ ...settingsDraft, timezone: e.target.value })} placeholder={tr("timezonePlaceholder")} />
             </Field>
-            <div className="space-y-3">
-              <Field label={tr("period")}><input value={resultPeriod} onChange={(e) => setResultPeriod(e.target.value)} placeholder="2026-W15 / 2026-04" /></Field>
-              <div className="flex gap-2 flex-wrap">
-                <Button variant="secondary" onClick={() => void run("save-rules", async () => { const rules = parseJson(rulesText); const updated = await api.patchTableRules(selectedTable.id, (rules ?? {}) as TableRule); setTables((v) => v.map((x) => x.id === updated.id ? { ...x, ...updated } : x)); }, tr("saved"))}>{tr("save")}</Button>
-                <Button variant="secondary" onClick={() => void loadTableDetails(selectedTable.id)}>{tr("refresh")}</Button>
-              </div>
-              <div className="flex items-center gap-4">
-                <DonutChart value={Number(tableResult?.result?.percent || 0)} max={100} label={tr("score")} />
-                <div>
-                  <div className="muted text-xs">{tr("score")}</div>
-                  <div className="text-xl font-semibold text-[var(--gold)]">{n(Number(tableResult?.result?.percent || 0))}</div>
-                  <div className="mt-1"><Badge>{tr("grade")}: {tableResult?.result?.grade || "-"}</Badge></div>
-                </div>
+            <Field label={tr("calendar")}>
+              <select value={settingsDraft.calendar} onChange={(e) => setSettingsDraft({ ...settingsDraft, calendar: e.target.value as "gregorian" | "jalali" })}>
+                <option value="gregorian">{tr("gregorian")}</option>
+                <option value="jalali">{tr("jalali")}</option>
+              </select>
+            </Field>
+          </div>
+          <div>
+            <label className="check-row">
+              <span>{tr("notifications")}</span>
+              <input type="checkbox" checked={settingsDraft.notifications_enabled} onChange={(e) => setSettingsDraft({ ...settingsDraft, notifications_enabled: e.target.checked })} />
+            </label>
+            <label className="check-row">
+              <span>{tr("persianDigits")}</span>
+              <input type="checkbox" checked={persianDigits} onChange={(e) => setPersianDigits(e.target.checked)} />
+            </label>
+          </div>
+          <div className="row"><Badge tone="muted">{rtl ? tr("rtl") : "LTR"}</Badge><span className="sheet-note">{tr("dataAndPrivacy")}: {tr("support")}</span></div>
+        </div>
+        <div className="sheet-actions">
+          <Button block onClick={() => void saveSettings()} disabled={busy === "settings"}>
+            <Icon name="check" size={17} />{busy === "settings" ? tr("loading") : tr("save")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  /* ---------------------------------------------------------------- personal view */
+  const dayTodos = todos.filter((x) => filterDay(x.due_at, selectedDate));
+  const dayReminders = reminders.filter((r) => filterDay(r.due_at, selectedDate));
+
+  const upcomingToday: { kind: "todo" | "reminder"; id: number; at: number; title: string }[] = [];
+  for (const td of todos) {
+    if (td.status !== "done" && td.due_at && isSameDay(new Date(td.due_at), today) && new Date(td.due_at).getTime() > now.getTime()) {
+      upcomingToday.push({ kind: "todo", id: td.id, at: new Date(td.due_at).getTime(), title: td.title });
+    }
+  }
+  for (const r of reminders) {
+    if (r.status !== "done" && isSameDay(new Date(r.due_at), today) && new Date(r.due_at).getTime() > now.getTime()) {
+      upcomingToday.push({ kind: "reminder", id: r.id, at: new Date(r.due_at).getTime(), title: r.text });
+    }
+  }
+  upcomingToday.sort((a, b) => a.at - b.at);
+  const nextItem = upcomingToday[0] || null;
+
+  const offTodos = isToday
+    ? todos
+        .filter((td) => !td.due_at || (td.status === "open" && new Date(td.due_at).getTime() < today.getTime()))
+        .sort((a, b) => (a.status === b.status ? byDue(a, b) : a.status === "open" ? -1 : 1))
+    : [];
+  const allTodos = [...todos].sort((a, b) => (a.status === b.status ? byDue(a, b) : a.status === "open" ? -1 : 1));
+
+  const personalTitle = personalView === "day" ? (isToday ? tr("tabToday") : weekdayLong(selectedDate, lang)) : personalView === "week" ? tr("week") : tr("month");
+  const weekStart = startOfWeek(weekAnchor, weekStartsOn);
+  const weekDays = weekDates(weekAnchor, weekStartsOn);
+  const monthView = monthAnchor ?? monthOf(selectedDate, calendar);
+  const weekHeadDays = weekDates(today, weekStartsOn).map((d) => weekdayShort(d, lang));
+  const cells = monthCells(monthView.year, monthView.month, calendar, weekStartsOn);
+
+  const personal = (
+    <div className="stack" style={{ gap: 0 }}>
+      <div className="view-head">
+        <div>
+          <h1 className="view-title">{personalTitle}</h1>
+          <p className="view-sub">{dayLabel(selectedDate, lang, calendar, n)}</p>
+        </div>
+        <div className="view-head-side">
+          <Badge tone="teal"><Icon name="check" size={13} />{tr("todos")} {n(doneCount)}/{n(todos.length)}</Badge>
+        </div>
+      </div>
+      <div className="seg seg-wrap" role="tablist" aria-label={tr("personal")}>
+        {(["day", "week", "month"] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="tab"
+            aria-selected={personalView === v}
+            onClick={() => { setPersonalView(v); if (v === "week") setWeekAnchor(selectedDate); }}
+          >
+            {tr(v)}
+          </button>
+        ))}
+      </div>
+
+      {personalView === "day" ? (
+        <>
+          <div className="weeknav">
+            <button type="button" className="nb" aria-label={tr("yesterday")} onClick={() => setSelectedDate(addDays(selectedDate, -1))}>
+              <Icon name={prevIcon} size={18} />
+            </button>
+            <button type="button" className="pill" onClick={() => setSelectedDate(today)} disabled={isToday}>
+              <Icon name="target" size={15} />{tr("today")}
+            </button>
+            <button type="button" className="nb" aria-label={tr("tomorrow")} onClick={() => setSelectedDate(addDays(selectedDate, 1))}>
+              <Icon name={nextIcon} size={18} />
+            </button>
+          </div>
+
+          {isToday && nextItem ? (
+            <button
+              type="button"
+              className="nextup"
+              onClick={() => {
+                if (nextItem.kind === "todo") {
+                  const item = todos.find((x) => x.id === nextItem.id);
+                  if (item) openTodo(item);
+                } else {
+                  const item = reminders.find((x) => x.id === nextItem.id);
+                  if (item) openReminder(item);
+                }
+              }}
+            >
+              <span className="nic"><Icon name={nextItem.kind === "todo" ? "clock" : "bell"} size={19} /></span>
+              <span className="tx">
+                <b>{tr("nextUp")} <span className="num nextup-time">{n(minutesToClock(minutesOfDay(new Date(nextItem.at))))}</span></b>
+                <span>{nextItem.title}</span>
+              </span>
+              <Icon name={nextIcon} size={18} />
+            </button>
+          ) : null}
+
+          <DayTimeline
+            date={selectedDate}
+            todos={dayTodos}
+            reminders={dayReminders}
+            now={now}
+            rtl={rtl}
+            tr={tr}
+            n={n}
+            onSlot={(hour) => openNew("todo", dateInputValue(selectedDate), `${pad2(hour)}:00`)}
+            onTodo={openTodo}
+            onReminder={openReminder}
+          />
+          <div className="tl-legend">
+            <span><i style={{ background: "var(--violet)" }} />{tr("legendTask")}</span>
+            <span><i style={{ background: "var(--rose-marker)" }} />{tr("legendReminder")}</span>
+            <span><i style={{ background: "var(--line-strong)" }} />{tr("legendDone")}</span>
+          </div>
+          <p className="sec-hint" style={{ marginTop: 6 }}>
+            {dayTodos.length === 0 && dayReminders.length === 0 ? tr("noItemsToday") : tr("timelineHint")}
+          </p>
+
+          {offTodos.length > 0 ? (
+            <div className="section-gap">
+              <SectionTitle title={tr("offTimeline")} hint={tr("offTimelineHint")} action={<Badge tone="muted">{n(offTodos.length)}</Badge>} />
+              <div className="card" style={{ padding: "4px 14px" }}>
+                {offTodos.map((todo) => renderTodoRow(todo))}
               </div>
             </div>
-          </div>
+          ) : null}
+        </>
+      ) : null}
 
-          <div className="mb-4">
-            <div className="muted text-xs mb-2">{tr("trend")}</div>
-            {trendValues.length > 1 ? <LineChart values={trendValues} /> : <Empty text={tr("noData")} />}
+      {personalView === "week" ? (
+        <>
+          <div className="weeknav">
+            <button type="button" className="nb" aria-label={tr("prevWeek")} onClick={() => setWeekAnchor(addDays(weekStart, -7))}>
+              <Icon name={prevIcon} size={18} />
+            </button>
+            <b>{weekRangeLabel(weekStart, lang, calendar, n)}</b>
+            <button type="button" className="nb" aria-label={tr("nextWeek")} onClick={() => setWeekAnchor(addDays(weekStart, 7))}>
+              <Icon name={nextIcon} size={18} />
+            </button>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-            <Field label={tr("name")}><input value={entryForm.name} onChange={(e) => setEntryForm({ ...entryForm, name: e.target.value })} /></Field>
-            <Field label={tr("score")}><input value={entryForm.score} onChange={(e) => setEntryForm({ ...entryForm, score: e.target.value })} placeholder={tr("scorePlaceholder")} /></Field>
-            <Field label="weight"><input value={entryForm.weight} onChange={(e) => setEntryForm({ ...entryForm, weight: e.target.value })} /></Field>
-            <Field label={tr("description")}><input value={entryForm.description} onChange={(e) => setEntryForm({ ...entryForm, description: e.target.value })} /></Field>
+          <div className="card weekboard">
+            <WeekPlanner
+              days={weekDays}
+              todos={todos}
+              reminders={reminders}
+              today={today}
+              lang={lang}
+              calendar={calendar}
+              tr={tr}
+              n={n}
+              onPickDay={(d) => { setSelectedDate(d); setPersonalView("day"); }}
+              onAdd={(d) => openNew("todo", dateInputValue(d))}
+              onTodo={openTodo}
+              onReminder={openReminder}
+            />
           </div>
-          <Button onClick={() => void run("add-entry", async () => {
-            if (!entryForm.name.trim()) return;
-            const created = await api.createTableEntry(selectedTable.id, { name: entryForm.name.trim(), weight: entryForm.weight || "1", score: entryForm.score || "0", description: entryForm.description });
-            setTableEntries((v) => [created, ...v]); setEntryForm({ name: "", weight: "1", score: "", description: "" }); await loadTableDetails(selectedTable.id);
-          }, tr("saved"))}>{tr("addRow")}</Button>
+        </>
+      ) : null}
 
-          <div className="mt-4 space-y-2">
-            {tableEntries.length === 0 ? <Empty text={tr("empty")} /> : tableEntries.map((e) => (
-              <div key={e.id} className="p-3 rounded-xl bg-[var(--card2)] flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 mb-1 flex-wrap"><Badge tone="muted">#{n(e.id)}</Badge><span className="font-medium">{e.name}</span><Badge>{tr("score")}: {n(e.score)}</Badge><Badge tone="muted">w {n(e.weight)}</Badge></div>
-                  {e.description ? <div className="text-xs muted">{e.description}</div> : null}
-                </div>
-                <Button variant="danger" onClick={() => void run(`del-entry-${e.id}`, async () => { await api.deleteEntry(e.id); setTableEntries((v) => v.filter((x) => x.id !== e.id)); }, tr("deleted"))}>{tr("delete")}</Button>
-              </div>
+      {personalView === "month" ? (
+        <>
+          <div className="monthnav">
+            <button type="button" className="nb" aria-label={tr("prevMonth")} onClick={() => setMonthAnchor(shiftMonth(monthView.year, monthView.month, -1))}>
+              <Icon name={prevIcon} size={18} />
+            </button>
+            <b>{monthTitle(monthView.year, monthView.month, lang, calendar, n)}</b>
+            <button type="button" className="nb" aria-label={tr("nextMonth")} onClick={() => setMonthAnchor(shiftMonth(monthView.year, monthView.month, 1))}>
+              <Icon name={nextIcon} size={18} />
+            </button>
+          </div>
+          <div className="card weekboard">
+            <MonthPlanner
+              cells={cells}
+              weekdays={weekHeadDays}
+              todos={todos}
+              reminders={reminders}
+              today={today}
+              lang={lang}
+              calendar={calendar}
+              tr={tr}
+              n={n}
+              onPick={(d) => { setSelectedDate(d); setPersonalView("day"); }}
+            />
+          </div>
+          <div className="tl-legend">
+            <span><i style={{ background: "var(--violet)" }} />{tr("legendTask")}</span>
+            <span><i style={{ background: "var(--rose-marker)" }} />{tr("legendReminder")}</span>
+            <span><i style={{ background: "var(--rose-marker)", borderRadius: 99, boxShadow: "inset 0 0 0 2px var(--surface), 0 0 0 1.5px var(--rose-marker)" }} />{tr("today")}</span>
+          </div>
+        </>
+      ) : null}
+
+      <div className="section-gap">
+        <SectionTitle title={tr("tables")} hint={tr("scoreTablesHint")} action={<Badge tone="muted">{n(tables.length)}</Badge>} />
+        {tables.length === 0 ? (
+          <div className="card"><Empty text={tr("noTables")} icon="chart" /></div>
+        ) : (
+          <div className="card" style={{ padding: 6 }}>
+            {tables.map((tbl) => (
+              <button
+                key={tbl.id}
+                type="button"
+                className={`table-row ${selectedTableId === tbl.id ? "on" : ""}`}
+                aria-pressed={selectedTableId === tbl.id}
+                onClick={() => {
+                  const next = selectedTableId === tbl.id ? null : tbl.id;
+                  setSelectedTableId(next);
+                  setRulesText(JSON.stringify(tbl.rule || {}, null, 2));
+                }}
+              >
+                <span className="tr-main">
+                  <b>{tbl.title}</b>
+                  <span>{tr(PERIOD_KEY[tbl.period] || tbl.period)} · {tr(TYPE_KEY[tbl.table_type] || tbl.table_type)}</span>
+                </span>
+                <Icon name={selectedTableId === tbl.id ? "check" : "chart"} size={18} className="tr-ico" />
+              </button>
             ))}
           </div>
-        </Card>
-      )}
+        )}
 
-      <Card>
-        <SectionTitle title={tr("todos")} />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
-          <Field label={tr("title")}><input value={todoForm.title} onChange={(e) => setTodoForm({ ...todoForm, title: e.target.value })} /></Field>
-          <Field label={tr("notes")}><input value={todoForm.notes} onChange={(e) => setTodoForm({ ...todoForm, notes: e.target.value })} /></Field>
-          <Field label={tr("dueAt")}><input type="datetime-local" value={todoForm.due_at} onChange={(e) => setTodoForm({ ...todoForm, due_at: e.target.value })} /></Field>
-        </div>
-        <Button onClick={() => void run("add-todo", async () => {
-          if (!todoForm.title.trim()) return;
-          const created = await api.createTodo({ title: todoForm.title.trim(), notes: todoForm.notes || undefined, due_at: fromLocalInput(todoForm.due_at) || null, priority: "medium", status: "open" });
-          setTodos((v) => [created, ...v]); setTodoForm({ title: "", notes: "", due_at: "" });
-        }, tr("saved"))}>{tr("addTodo")}</Button>
-        <div className="mt-4 space-y-2">
-          {todos.length === 0 ? <Empty text={tr("empty")} /> : todos.map((todo) => (
-            <div key={todo.id} className="p-3 rounded-xl bg-[var(--card2)] flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className={`font-medium ${todo.status === "done" ? "line-through opacity-60" : ""}`}>{todo.title}</span>
-                  <Badge tone={todo.status === "done" ? "muted" : "gold"}>{todo.status === "done" ? tr("done") : tr("open")}</Badge>
+        {selectedTable ? (
+          <Card className="section-gap">
+            <SectionTitle
+              title={selectedTable.title}
+              hint={`${tr(PERIOD_KEY[selectedTable.period] || selectedTable.period)} · ${tr(TYPE_KEY[selectedTable.table_type] || selectedTable.table_type)}`}
+              action={<IconButton icon="trash" tone="danger" label={`${tr("delete")} ${selectedTable.title}`} onClick={() => void deleteTable(selectedTable)} />}
+            />
+            <div className="table-hero">
+              <DonutChart value={Number(tableResult?.result?.percent || 0)} max={100} label={tr("score")} />
+              <div className="th-info">
+                <div className="th-name">{tr("score")} <span className="num" style={{ color: "var(--violet-deep)" }}>{n(Math.round(Number(tableResult?.result?.percent || 0) * 10) / 10)}{pctSign}</span></div>
+                <div className="th-meta">
+                  <Badge tone={tableResult?.result?.grade ? "gold" : "muted"}>{tr("grade")}: {tableResult?.result?.grade || "—"}</Badge>
+                  <Badge tone="muted">{n(tableEntries.length)} {tr("entries")}</Badge>
                 </div>
-                {todo.notes ? <div className="muted text-sm mt-1">{todo.notes}</div> : null}
-                {todo.due_at ? <div className="muted text-xs mt-1">{new Date(todo.due_at).toLocaleString(lang === "fa" ? "fa-IR" : "en-US")}</div> : null}
-              </div>
-              <div className="flex gap-2 flex-wrap justify-end">
-                <Button variant="secondary" onClick={() => void run(`todo-${todo.id}`, async () => { const updated = await api.patchTodo(todo.id, { status: todo.status === "done" ? "open" : "done" }); setTodos((v) => v.map((x) => x.id === todo.id ? { ...x, ...updated } : x)); })}>{todo.status === "done" ? tr("markOpen") : tr("markDone")}</Button>
-                <Button variant="danger" onClick={() => void run(`del-todo-${todo.id}`, async () => { await api.deleteTodo(todo.id); setTodos((v) => v.filter((x) => x.id !== todo.id)); }, tr("deleted"))}>{tr("delete")}</Button>
+                <div className="th-score">{tableResult?.period?.label ? `${tr("period")}: ${tableResult.period.label}` : tr("noData")}</div>
               </div>
             </div>
-          ))}
-        </div>
-      </Card>
-    </div>
-  );
-  const groupTab = (
-    <div className="space-y-4">
-      <Card>
-        <SectionTitle title={tr("groups")} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-          <Field label={tr("name")}><input value={groupForm.name} onChange={(e) => setGroupForm({ name: e.target.value })} /></Field>
-          <div className="flex items-end"><Button onClick={() => void run("create-group", async () => { if (!groupForm.name.trim()) return; const g = await api.createGroup({ name: groupForm.name.trim() }); setGroups((v) => [...v, g]); setSelectedGroupId(g.id); setGroupForm({ name: "" }); }, tr("saved"))}>{tr("createGroup")}</Button></div>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label={tr("joinToken")}><input value={joinToken} onChange={(e) => setJoinToken(e.target.value)} /></Field>
-          <div className="flex items-end gap-2">
-            <Button variant="secondary" onClick={() => void run("join-group", async () => { if (!joinToken.trim()) return; const g = await api.joinInvite(joinToken.trim()); setGroups((v) => v.some((x) => x.id === g.id) ? v : [...v, g]); setSelectedGroupId(g.id); setJoinToken(""); }, tr("saved"))}>{tr("join")}</Button>
-          </div>
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {groups.length === 0 ? <Empty text={tr("empty")} /> : groups.map((g) => (
-            <button key={g.id} onClick={() => setSelectedGroupId(g.id)} className={`px-3 py-2 rounded-xl border ${selectedGroupId === g.id ? "border-[var(--gold)] bg-[rgba(215,180,106,0.08)]" : "border-[var(--border)] bg-[var(--card2)]"}`}>
-              {g.name}
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      {selectedGroup && (
-        <>
-          <Card>
-            <SectionTitle title={`${tr("manage")}: ${selectedGroup.name}`} action={<Badge tone="muted">{selectedGroup.role || tr("member")}</Badge>} />
-            <div className="flex flex-wrap gap-2 items-end">
-              <Button variant="secondary" onClick={() => void run("invite", async () => {
-                const r = await api.createInvite(selectedGroup.id, { expires_in_hours: 72, max_uses: 50 });
-                setInviteLink(r.link);
-              }, tr("saved"))}>{tr("createInvite")}</Button>
-              {inviteLink ? <Button variant="secondary" onClick={() => { void navigator.clipboard?.writeText(inviteLink); setNotice({ kind: "ok", text: tr("copied") }); }}>{tr("copy")}</Button> : null}
+            <div className="section-gap">
+              <div className="sec-hint" style={{ marginBottom: 4 }}>{tr("trend")}</div>
+              {trendValues.length > 1 ? <LineChart values={trendValues} /> : <Empty text={tr("noData")} icon="chart" />}
             </div>
-            {inviteLink ? <div className="mt-3 p-3 rounded-xl bg-[var(--card2)] text-sm break-all"><span className="muted">{tr("inviteLink")}: </span>{inviteLink}</div> : null}
-            <p className="muted text-sm mt-3">{tr("myEntriesOnly")}</p>
+            <div className="section-gap">
+              <SectionTitle title={tr("rows")} action={<Badge tone="muted">{n(tableEntries.length)}</Badge>} />
+              {tableEntries.length === 0 ? <Empty text={tr("empty")} icon="list" /> : tableEntries.map((e) => (
+                <div key={e.id} className="ledger-row">
+                  <div className="lr-main">
+                    <div className="lr-title">{e.name}</div>
+                    {e.description ? <div className="lr-meta">{e.description}</div> : null}
+                  </div>
+                  <div className="lr-side">
+                    <span className="score-pill num">{n(e.score)}</span>
+                    <Badge tone="muted">{tr("weight")} {n(e.weight)}</Badge>
+                    <IconButton icon="trash" tone="danger" className="sm" label={`${tr("delete")} ${e.name}`} onClick={() => void deleteEntry(e)} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="section-gap">
+              <div className="sec-head"><h2 style={{ fontSize: 14 }}>{tr("addRow")}</h2></div>
+              <div className="form-grid two">
+                <Field label={tr("name")}><input value={entryForm.name} onChange={(e) => setEntryForm({ ...entryForm, name: e.target.value })} /></Field>
+                <Field label={tr("description")}><input value={entryForm.description} onChange={(e) => setEntryForm({ ...entryForm, description: e.target.value })} /></Field>
+                <Field label={tr("score")}><input inputMode="decimal" value={entryForm.score} onChange={(e) => setEntryForm({ ...entryForm, score: e.target.value })} placeholder={tr("scorePlaceholder")} /></Field>
+                <Field label={tr("weight")}><input inputMode="decimal" value={entryForm.weight} onChange={(e) => setEntryForm({ ...entryForm, weight: e.target.value })} /></Field>
+              </div>
+              <div className="form-actions" style={{ marginTop: 10 }}>
+                <Button onClick={() => void addEntry()} disabled={!entryForm.name.trim() || busy === "add-entry"}><Icon name="plus" size={17} />{tr("addRow")}</Button>
+              </div>
+            </div>
+            <div className="section-gap">
+              <Drawer title={tr("rulesAndPeriod")} icon="gear" meta={tableResult?.period?.label || undefined}>
+                <Field label={tr("rules")} hint={tr("rulesJsonHint")}>
+                  <textarea rows={6} value={rulesText} onChange={(e) => setRulesText(e.target.value)} spellCheck={false} dir="ltr" style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12.5 }} />
+                </Field>
+                <Field label={tr("period")}><input value={resultPeriod} onChange={(e) => setResultPeriod(e.target.value)} placeholder={tr("periodPlaceholder")} /></Field>
+                <div className="btn-row">
+                  <Button onClick={() => void saveRules()} disabled={busy === "save-rules"}><Icon name="check" size={17} />{tr("save")}</Button>
+                  <Button variant="ghost" onClick={() => void loadTableDetails(selectedTable.id)}><Icon name="refresh" size={17} />{tr("refresh")}</Button>
+                </div>
+              </Drawer>
+            </div>
           </Card>
+        ) : null}
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Card>
-              <SectionTitle title={tr("members")} />
-              <div className="space-y-2">
-                {members.length === 0 ? <Empty text={tr("empty")} /> : members.map((m) => (
-                  <div key={m.user_id} className="p-3 rounded-xl bg-[var(--card2)] flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-medium">{m.first_name || `${tr("member")} ${n(m.user_id)}`}</div>
-                      <div className="muted text-xs">{tr("role")}: {m.role}</div>
-                    </div>
-                    <div className="flex gap-2 flex-wrap justify-end">
-                      <select value={m.role} disabled={m.role === "owner"} onChange={(e) => void run(`role-${m.user_id}`, async () => { const updated = await api.patchMember(selectedGroup.id, m.user_id, { role: e.target.value as "co_leader" | "member" }); setMembers((v) => v.map((x) => x.user_id === m.user_id ? { ...x, role: updated.role } : x)); }, tr("saved"))} style={{ width: 130 }}>
-                        {m.role === "owner" ? <option value="owner">{tr("owner")}</option> : null}
-                        <option value="co_leader">co-leader</option>
-                        <option value="member">{tr("member")}</option>
-                      </select>
-                      <Button variant="danger" disabled={m.role === "owner"} onClick={() => void run(`del-member-${m.user_id}`, async () => { await api.deleteMember(selectedGroup.id, m.user_id); setMembers((v) => v.filter((x) => x.user_id !== m.user_id)); }, tr("deleted"))}>{tr("delete")}</Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Card>
-
-            <Card>
-              <SectionTitle title={tr("leaderboard")} />
-              {leaderboard.length === 0 ? <Empty text={tr("empty")} /> : (
-                <>
-                  <BarChart values={leaderboard.slice(0, 6).map((r) => Number(r.percent || 0))} labels={leaderboard.slice(0, 6).map((r) => (r.first_name || String(r.user_id)).slice(0, 6))} />
-                  <div className="mt-3 space-y-2">
-                    {leaderboard.map((r, i) => (
-                      <div key={`${r.user_id}-${i}`} className="flex items-center justify-between p-2 rounded-lg bg-[var(--card2)]">
-                        <div className="flex items-center gap-2"><Badge>{n(i + 1)}</Badge><span>{r.first_name || `${tr("member")} ${n(r.user_id)}`}</span></div>
-                        <div className="font-semibold text-[var(--gold)]">{n(Number(r.percent || 0))}% <span className="muted text-xs">{r.grade}</span></div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-            </Card>
-          </div>
-
-          <Card>
-            <SectionTitle title={tr("groupTables")} />
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
-              <Field label={tr("tableName")}><input value={groupTableForm.title} onChange={(e) => setGroupTableForm({ ...groupTableForm, title: e.target.value })} /></Field>
+        <div className="section-gap">
+          <Drawer title={tr("newTable")} icon="plus">
+            <div className="form-grid two">
+              <Field label={tr("tableName")} className="span-2"><input value={tableForm.title} onChange={(e) => setTableForm({ ...tableForm, title: e.target.value })} /></Field>
+              <Field label={tr("sectionOptional")}>
+                <select value={tableForm.section_id} onChange={(e) => setTableForm({ ...tableForm, section_id: e.target.value })}>
+                  <option value="">{tr("none")}</option>
+                  {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </Field>
               <Field label={tr("kind")}>
-                <select value={groupTableForm.table_type} onChange={(e) => setGroupTableForm({ ...groupTableForm, table_type: e.target.value as Table["table_type"] })}>
-                  {["tasks", "goals", "habits", "swot", "custom"].map((v) => <option key={v} value={v}>{v}</option>)}
+                <select value={tableForm.table_type} onChange={(e) => setTableForm({ ...tableForm, table_type: e.target.value as Table["table_type"] })}>
+                  {TABLE_TYPES.map((v) => <option key={v} value={v}>{tr(TYPE_KEY[v] || v)}</option>)}
                 </select>
               </Field>
               <Field label={tr("period")}>
-                <select value={groupTableForm.period} onChange={(e) => setGroupTableForm({ ...groupTableForm, period: e.target.value as Table["period"] })}>
-                  {["daily", "weekly", "monthly"].map((v) => <option key={v} value={v}>{v}</option>)}
+                <select value={tableForm.period} onChange={(e) => setTableForm({ ...tableForm, period: e.target.value as Table["period"] })}>
+                  {PERIODS.map((v) => <option key={v} value={v}>{tr(PERIOD_KEY[v] || v)}</option>)}
                 </select>
               </Field>
             </div>
-            <Button onClick={() => void run("group-table", async () => { if (!groupTableForm.title.trim()) return; await api.createGroupTable(selectedGroup.id, { title: groupTableForm.title.trim(), table_type: groupTableForm.table_type, period: groupTableForm.period }); setGroupTableForm({ title: "", table_type: "custom", period: "weekly" }); await loadGroupDetails(selectedGroup.id); }, tr("saved"))}>{tr("addTable")}</Button>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {groupTables.length === 0 ? <Empty text={tr("empty")} /> : groupTables.map((t) => (
-                <button key={t.id} onClick={() => setSelectedGroupTableId(t.id)} className={`px-3 py-2 rounded-xl border ${selectedGroupTableId === t.id ? "border-[var(--gold)] bg-[rgba(215,180,106,0.08)]" : "border-[var(--border)] bg-[var(--card2)]"}`}>{t.title}</button>
-              ))}
-            </div>
-          </Card>
+            <Button onClick={() => void createTable()} disabled={!tableForm.title.trim() || busy === "add-table"}><Icon name="plus" size={17} />{tr("addTable")}</Button>
+          </Drawer>
+        </div>
 
-          <Card>
-            <SectionTitle title={tr("groupEntries")} />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
-              <Field label={tr("selectTable")}>
-                <select value={selectedGroupTableId ?? ""} onChange={(e) => setSelectedGroupTableId(e.target.value ? Number(e.target.value) : null)}>
-                  <option value="">{tr("none")}</option>
-                  {groupTables.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-                </select>
-              </Field>
-              <Field label={tr("name")}><input value={groupEntryForm.name} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, name: e.target.value })} /></Field>
-              <Field label={tr("score")}><input value={groupEntryForm.score} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, score: e.target.value })} /></Field>
-              <Field label="weight"><input value={groupEntryForm.weight} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, weight: e.target.value })} /></Field>
-            </div>
-            <Field label={tr("description")}><textarea rows={2} value={groupEntryForm.description} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, description: e.target.value })} /></Field>
-            <Button onClick={() => void run("group-entry", async () => {
-              if (!selectedGroupTableId || !groupEntryForm.name.trim()) return;
-              await api.createGroupEntry(selectedGroup.id, selectedGroupTableId, { name: groupEntryForm.name.trim(), weight: groupEntryForm.weight || "1", score: groupEntryForm.score || "0", description: groupEntryForm.description });
-              setGroupEntryForm({ name: "", weight: "1", score: "", description: "" });
-              await loadGroupDetails(selectedGroup.id);
-            }, tr("saved"))}>{tr("addEntry")}</Button>
-            <div className="mt-4 space-y-2">
-              {groupEntries.length === 0 ? <Empty text={tr("empty")} /> : groupEntries.map((e) => (
-                <div key={e.id} className="p-3 rounded-xl bg-[var(--card2)]">
-                  <div className="flex items-center gap-2 mb-1 flex-wrap"><Badge tone="muted">#{n(e.id)}</Badge><span className="font-medium">{e.first_name ? `${e.first_name}: ` : ""}{e.name}</span>{e.table_id ? <Badge tone="muted">{tr("tableName")}: {n(e.table_id)}</Badge> : null}<Badge>{n(e.score)}</Badge><Badge tone="muted">w {n(e.weight)}</Badge></div>
-                  {e.description ? <div className="text-xs muted">{e.description}</div> : null}
+        <div className="section-gap">
+          <Drawer title={tr("sections")} icon="list" meta={n(sections.length)}>
+            <div className="form-grid two">
+              <Field label={tr("sectionName")}><input value={sectionForm.name} onChange={(e) => setSectionForm({ ...sectionForm, name: e.target.value })} /></Field>
+              <Field label={tr("color")}>
+                <div className="swatches">
+                  {SECTION_COLORS.map((color) => (
+                    <button key={color} type="button" className="swatch" aria-label={`${tr("color")} ${color}`} title={color} aria-pressed={sectionForm.color === color} onClick={() => setSectionForm({ ...sectionForm, color })} style={{ background: color }} />
+                  ))}
                 </div>
-              ))}
+              </Field>
             </div>
-          </Card>
+            <Button onClick={() => void createSection()} disabled={!sectionForm.name.trim() || busy === "add-section"}><Icon name="plus" size={17} />{tr("addSection")}</Button>
+            {sections.map((s) => (
+              <div key={s.id} className="ledger-row">
+                <div className="lr-main">
+                  <div className="lr-title"><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 99, background: s.color || "var(--butter)", marginInlineEnd: 8 }} />{s.name}</div>
+                </div>
+                <div className="lr-side"><IconButton icon="trash" tone="danger" className="sm" label={`${tr("delete")} ${s.name}`} onClick={() => void deleteSection(s.id)} /></div>
+              </div>
+            ))}
+          </Drawer>
+        </div>
+
+        <div className="section-gap">
+          <Drawer title={tr("todos")} icon="check" meta={`${n(todos.length)} · ${tr("tasksDone")} ${n(doneCount)}`}>
+            <Button variant="soft" onClick={() => openNew("todo", dateInputValue(selectedDate))}><Icon name="plus" size={17} />{tr("addTodo")}</Button>
+            {allTodos.length === 0 ? <Empty text={tr("empty")} icon="check" /> : allTodos.map((todo) => renderTodoRow(todo))}
+          </Drawer>
+        </div>
+      </div>
+    </div>
+  );
+
+  /* ---------------------------------------------------------------- team view */
+  const groupFormFields = (
+    <div className="form-grid">
+      <div className="seg" role="tablist" aria-label={tr("groups")}>
+        <button type="button" aria-pressed={groupMode !== "join"} onClick={() => setGroupMode("create")}>{tr("makeGroup")}</button>
+        <button type="button" aria-pressed={groupMode === "join"} onClick={() => setGroupMode("join")}>{tr("joinWithCode")}</button>
+      </div>
+      {groupMode === "join" ? (
+        <>
+          <Field label={tr("joinToken")}><input value={joinToken} onChange={(e) => setJoinToken(e.target.value)} autoCapitalize="none" spellCheck={false} /></Field>
+          <Button onClick={() => void joinGroup()} disabled={!joinToken.trim() || busy === "join-group"}><Icon name="link" size={17} />{tr("join")}</Button>
+        </>
+      ) : (
+        <>
+          <Field label={tr("name")}><input value={groupForm.name} onChange={(e) => setGroupForm({ name: e.target.value })} /></Field>
+          <Button onClick={() => void createGroup()} disabled={!groupForm.name.trim() || busy === "create-group"}><Icon name="plus" size={17} />{tr("createGroup")}</Button>
         </>
       )}
     </div>
   );
-  const messagesTab = (
-    <div className="space-y-4">
-      <Card>
-        <SectionTitle title={tr("reminders")} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-          <Field label={tr("title")}><input value={reminderForm.text} onChange={(e) => setReminderForm({ ...reminderForm, text: e.target.value })} /></Field>
-          <Field label={tr("remindAt")}><input type="datetime-local" value={reminderForm.due_at} onChange={(e) => setReminderForm({ ...reminderForm, due_at: e.target.value })} /></Field>
-          <Field label={tr("recurring")}>
-            <select value={reminderForm.recurrence} onChange={(e) => setReminderForm({ ...reminderForm, recurrence: e.target.value as Reminder["recurrence"] })}>
-              <option value="once">{tr("oneTime")}</option>
-              <option value="daily">daily</option>
-              <option value="weekly">weekly</option>
-              <option value="monthly">monthly</option>
-            </select>
-          </Field>
-        </div>
-        <Button onClick={() => void run("add-reminder", async () => {
-          const due = fromLocalInput(reminderForm.due_at);
-          if (!reminderForm.text.trim() || !due) return;
-          const created = await api.createReminder({ text: reminderForm.text.trim(), due_at: due, recurrence: reminderForm.recurrence, timezone: settingsDraft.timezone || "UTC" });
-          setReminders((v) => [created, ...v]);
-          setReminderForm({ text: "", due_at: "", recurrence: "once" });
-        }, tr("saved"))}>{tr("addReminder")}</Button>
-      </Card>
 
-      <div className="space-y-3">
-        {reminders.length === 0 ? <Card><Empty text={tr("empty")} /></Card> : reminders.map((r) => (
-          <Card key={r.id}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div className="font-semibold">{r.text}</div>
-                  <Badge tone={r.status === "done" ? "muted" : "gold"}>{r.status}</Badge>
-                  <Badge tone="muted">{r.recurrence === "once" ? tr("oneTime") : r.recurrence}</Badge>
+  const teamWeekStart = startOfWeek(teamWeekAnchor, weekStartsOn);
+  const teamWeekDates = weekDates(teamWeekAnchor, weekStartsOn);
+  const teamReminders = selectedGroup ? reminders.filter((r) => r.group_id === selectedGroup.id) : [];
+  const teamDayShown = teamWeekDates.find((d) => isSameDay(d, teamDay)) || teamWeekDates[0];
+  const teamDayItems = teamReminders.filter((r) => isSameDay(new Date(r.due_at), teamDayShown)).sort(byDue);
+  const leaderPercentTotal = leaderboard.reduce((sum, r) => sum + Math.max(0, Number(r.percent || 0)), 0);
+  const shareOf = (r: LeaderboardRow) => (leaderPercentTotal > 0 ? (Math.max(0, Number(r.percent || 0)) / leaderPercentTotal) * 100 : 0);
+  const moveTeamWeek = (delta: number) => {
+    const next = addDays(teamWeekStart, delta);
+    setTeamWeekAnchor(next);
+    setTeamDay(next);
+  };
+
+  const groupTab = (
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="view-head">
+        <div>
+          <h1 className="view-title">{tr("tabTeam")}</h1>
+          <p className="view-sub">{selectedGroup ? selectedGroup.name : tr("teamSub")}</p>
+        </div>
+        {selectedGroup ? (
+          <div className="view-head-side">
+            <Badge tone={isLeader ? "gold" : "muted"}><Icon name={isLeader ? "shield" : "users"} size={13} />{tr(roleKey(selectedGroup.role))}</Badge>
+          </div>
+        ) : null}
+      </div>
+
+      {groups.length === 0 ? (
+        <Card className="hero-empty">
+          <span className="he-ic"><Icon name="users" size={28} /></span>
+          <h2>{tr("noGroupTitle")}</h2>
+          <p>{tr("noGroupBody")}</p>
+          <div className="choice-row">
+            <Button onClick={() => setGroupMode(groupMode === "create" ? null : "create")}><Icon name="plus" size={17} />{tr("makeGroup")}</Button>
+            <Button variant="ghost" onClick={() => setGroupMode(groupMode === "join" ? null : "join")}><Icon name="link" size={17} />{tr("joinWithCode")}</Button>
+          </div>
+          {groupMode ? <div className="card flat" style={{ width: "100%", maxWidth: 360, textAlign: "start" }}>{groupFormFields}</div> : null}
+        </Card>
+      ) : (
+        <>
+          <div className="pill-row scroll" role="tablist" aria-label={tr("groups")}>
+            {groups.map((g) => (
+              <button key={g.id} type="button" role="tab" aria-selected={selectedGroupId === g.id} className="pill" onClick={() => setSelectedGroupId(g.id)}>
+                {g.name}
+              </button>
+            ))}
+          </div>
+
+          {selectedGroup ? (
+            <>
+              <div className="card weekboard">
+                <div className="sec-head" style={{ marginBottom: 4 }}>
+                  <div>
+                    <h2>{tr("teamBoard")}</h2>
+                    <p className="sec-hint">
+                      {selectedGroupTable ? `${selectedGroupTable.title}${groupPeriodLabel ? ` · ${groupPeriodLabel}` : ""}` : tr("teamSub")}
+                    </p>
+                  </div>
+                  <Badge tone="teal"><Icon name="chart" size={13} />{n(leaderboard.length || groupEntries.length)}</Badge>
                 </div>
-                <div className="muted text-xs mt-2">
-                  {new Date(r.due_at).toLocaleString(lang === "fa" ? "fa-IR" : "en-US")} • {r.timezone}
+
+                <div className="weeknav" style={{ marginTop: 6 }}>
+                  <button type="button" className="nb" aria-label={tr("prevWeek")} onClick={() => moveTeamWeek(-7)}>
+                    <Icon name={prevIcon} size={18} />
+                  </button>
+                  <button type="button" className="pill" onClick={() => { setTeamWeekAnchor(today); setTeamDay(today); }}>
+                    <Icon name="calendar" size={15} />{weekRangeLabel(teamWeekStart, lang, calendar, n)}
+                  </button>
+                  <button type="button" className="nb" aria-label={tr("nextWeek")} onClick={() => moveTeamWeek(7)}>
+                    <Icon name={nextIcon} size={18} />
+                  </button>
+                </div>
+
+                <TeamWeekStrip
+                  days={teamWeekDates}
+                  selected={teamDayShown}
+                  reminders={teamReminders}
+                  today={today}
+                  lang={lang}
+                  calendar={calendar}
+                  n={n}
+                  onPick={setTeamDay}
+                />
+
+                <div className="tw-items">
+                  {teamDayItems.length === 0 ? (
+                    <p className="tw-empty">{teamReminders.length === 0 ? tr("noGroupReminders") : tr("noItemsToday")}</p>
+                  ) : teamDayItems.map((r) => (
+                    <button key={r.id} type="button" className="due-row team-due" onClick={() => openReminder(r)}>
+                      <span className="dia" />
+                      <span className="due-main">
+                        <b>{r.text}</b>
+                        <span className="due-meta"><span className="num">{n(minutesToClock(minutesOfDay(new Date(r.due_at))))}</span> · {r.recurrence === "once" ? tr("oneTime") : tr(RECURRENCE_KEY[r.recurrence] || r.recurrence)}</span>
+                      </span>
+                      <Badge tone={r.status === "done" ? "muted" : "coral"}>{tr(STATUS_KEY[r.status] || r.status)}</Badge>
+                    </button>
+                  ))}
+                </div>
+
+                {groupTables.length > 0 ? (
+                  <div className="pill-row scroll" role="tablist" aria-label={tr("groupTables")} style={{ marginTop: 12 }}>
+                    {groupTables.map((t) => (
+                      <button key={t.id} type="button" role="tab" aria-selected={selectedGroupTableId === t.id} className="pill" onClick={() => setSelectedGroupTableId(t.id)}>
+                        {t.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div className="hr" style={{ margin: "14px 0 6px" }} />
+
+                {isLeader ? (
+                  leaderboard.length === 0 ? (
+                    <Empty text={tr("noScoresYet")} icon="chart" />
+                  ) : (
+                    <>
+                      <div className="lanes-body">
+                        {leaderboard.map((r, i) => {
+                          const pct = Math.max(0, Math.min(100, Number(r.percent || 0)));
+                          const name = r.first_name || `${tr("member")} ${n(r.user_id)}`;
+                          return (
+                            <div key={r.user_id} className="lane">
+                              <div className="who">
+                                <span className="av" style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length] }}>{name.slice(0, 1)}</span>
+                                <span className="nm">{name}</span>
+                              </div>
+                              <div className="track">
+                                <span className={`bar b${(i % 6) + 1}`} style={{ insetInlineStart: 0, width: `${pct}%` }}>
+                                  <span className="num">{n(Math.round(pct))}{pctSign}</span>
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="scale-row">
+                        <span />
+                        <div className="scale num"><span>0</span><span>{n(50)}</span><span>{n(100)}{pctSign}</span></div>
+                      </div>
+                      <div className="share-card section-gap">
+                        <div className="sec-hint">{tr("shareTitle")} — {tr("shareHint")}</div>
+                        <div className="stackbar">
+                          {leaderboard.map((r, i) => (
+                            <i key={r.user_id} style={{ width: `${shareOf(r)}%`, background: AVATAR_COLORS[i % AVATAR_COLORS.length] }} />
+                          ))}
+                        </div>
+                        <div className="share-legend">
+                          {leaderboard.map((r, i) => (
+                            <span key={r.user_id}>
+                              <i style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length] }} />
+                              {r.first_name || `${tr("member")} ${n(r.user_id)}`}
+                              <b className="num">{n(Math.round(shareOf(r) * 10) / 10)}{pctSign}</b>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )
+                ) : (
+                  <>
+                    <p className="sheet-note" style={{ margin: "4px 0 2px" }}>{tr("membersOnlyOwn")}</p>
+                    {groupEntries.length === 0 ? <Empty text={tr("noEntries")} icon="list" /> : groupEntries.map((e) => (
+                      <div key={e.id} className="ledger-row">
+                        <div className="lr-main">
+                          <div className="lr-title">{e.name}</div>
+                          {e.description ? <div className="lr-meta">{e.description}</div> : null}
+                        </div>
+                        <div className="lr-side">
+                          <span className="score-pill num">{n(e.score)}</span>
+                          <Badge tone="muted">{tr("weight")} {n(e.weight)}</Badge>
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+
+                {groupTables.length > 0 ? (
+                  <div className="section-gap">
+                    <Drawer title={isLeader ? tr("groupEntries") : tr("yourEntries")} icon="list" meta={`${n(groupEntries.length)} ${tr("entriesWord")}`}>
+                      {groupEntries.length === 0 ? <Empty text={tr("noEntries")} icon="list" /> : groupEntries.map((e) => (
+                        <div key={e.id} className="ledger-row">
+                          <div className="lr-main">
+                            <div className="lr-title">{isLeader && e.first_name ? `${e.first_name}: ` : ""}{e.name}</div>
+                            {e.description ? <div className="lr-meta">{e.description}</div> : null}
+                          </div>
+                          <div className="lr-side">
+                            <span className="score-pill num">{n(e.score)}</span>
+                            <Badge tone="muted">{tr("weight")} {n(e.weight)}</Badge>
+                          </div>
+                        </div>
+                      ))}
+                    </Drawer>
+                  </div>
+                ) : null}
+
+                {groupTables.length > 0 ? (
+                  <div className="section-gap">
+                    <Drawer title={tr("addToTable")} icon="plus">
+                      <Field label={tr("selectTable")}>
+                        <select value={selectedGroupTableId ?? ""} onChange={(e) => setSelectedGroupTableId(e.target.value ? Number(e.target.value) : null)}>
+                          {groupTables.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+                        </select>
+                      </Field>
+                      <div className="form-grid two">
+                        <Field label={tr("name")} className="span-2"><input value={groupEntryForm.name} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, name: e.target.value })} /></Field>
+                        <Field label={tr("score")}><input inputMode="decimal" value={groupEntryForm.score} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, score: e.target.value })} placeholder={tr("scorePlaceholder")} /></Field>
+                        <Field label={tr("weight")}><input inputMode="decimal" value={groupEntryForm.weight} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, weight: e.target.value })} /></Field>
+                        <Field label={tr("description")} className="span-2"><input value={groupEntryForm.description} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, description: e.target.value })} /></Field>
+                      </div>
+                      <Button onClick={() => void addGroupEntry()} disabled={!selectedGroupTableId || !groupEntryForm.name.trim() || busy === "group-entry"}>
+                        <Icon name="plus" size={17} />{tr("addEntry")}
+                      </Button>
+                    </Drawer>
+                  </div>
+                ) : null}
+              </div>
+
+              {isLeader ? (
+                <Drawer title={tr("makeTable")} icon="chart" meta={`${n(groupTables.length)} · ${tr("groupTables")}`}>
+                  <div className="form-grid two">
+                    <Field label={tr("tableName")} className="span-2"><input value={groupTableForm.title} onChange={(e) => setGroupTableForm({ ...groupTableForm, title: e.target.value })} /></Field>
+                    <Field label={tr("kind")}>
+                      <select value={groupTableForm.table_type} onChange={(e) => setGroupTableForm({ ...groupTableForm, table_type: e.target.value as Table["table_type"] })}>
+                        {TABLE_TYPES.map((v) => <option key={v} value={v}>{tr(TYPE_KEY[v] || v)}</option>)}
+                      </select>
+                    </Field>
+                    <Field label={tr("period")}>
+                      <select value={groupTableForm.period} onChange={(e) => setGroupTableForm({ ...groupTableForm, period: e.target.value as Table["period"] })}>
+                        {PERIODS.map((v) => <option key={v} value={v}>{tr(PERIOD_KEY[v] || v)}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                  <Button onClick={() => void createGroupTable()} disabled={!groupTableForm.title.trim() || busy === "group-table"}><Icon name="plus" size={17} />{tr("addTable")}</Button>
+                </Drawer>
+              ) : null}
+
+              <Drawer title={tr("membersAndRoles")} icon="users" meta={`${n(members.length)} ${tr("membersWord")}`}>
+                {isLeader ? (
+                  <div className="stack-sm">
+                    <div className="sec-hint">{tr("inviteMember")}</div>
+                    <div className="btn-row">
+                      <Button size="sm" variant="soft" onClick={() => void makeInvite()} disabled={busy === "invite"}><Icon name="userPlus" size={16} />{tr("createInvite")}</Button>
+                    </div>
+                    {inviteLink ? (
+                      <div className="invite-box">
+                        <code>{inviteLink}</code>
+                        <IconButton
+                          icon="copy"
+                          className="sm"
+                          label={tr("copy")}
+                          onClick={() => { void navigator.clipboard?.writeText(inviteLink); setNotice({ kind: "ok", text: tr("copied") }); }}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+                {members.length === 0 ? <Empty text={tr("empty")} icon="users" /> : members.map((m) => {
+                  const name = m.first_name || `${tr("member")} ${n(m.user_id)}`;
+                  return (
+                    <div key={m.user_id} className="member-row">
+                      <span className="av" style={{ background: AVATAR_COLORS[(m.user_id % 6 + 6) % 6] }}>{name.slice(0, 1)}</span>
+                      <div className="mr-main">
+                        <div className="mr-name">{name}</div>
+                        <div className="mr-role">{tr(roleKey(m.role))}</div>
+                      </div>
+                      {isLeader ? (
+                        <>
+                          <select
+                            value={m.role}
+                            disabled={m.role === "owner"}
+                            aria-label={`${tr("role")}: ${name}`}
+                            onChange={(e) => void changeMemberRole(selectedGroup.id, m.user_id, e.target.value as "co_leader" | "member")}
+                          >
+                            {m.role === "owner" ? <option value="owner">{tr("owner")}</option> : null}
+                            <option value="co_leader">{tr("coLeader")}</option>
+                            <option value="member">{tr("member")}</option>
+                          </select>
+                          <IconButton
+                            icon="trash"
+                            tone="danger"
+                            className="sm"
+                            disabled={m.role === "owner"}
+                            label={`${tr("delete")} ${name}`}
+                            onClick={() => void removeMember(selectedGroup.id, m.user_id)}
+                          />
+                        </>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </Drawer>
+
+              {isLeader ? (
+                <Drawer title={tr("addTeamReminder")} icon="bell" meta={n(teamReminders.length)}>
+                  <p className="sheet-note">{tr("teamReminderHint")}</p>
+                  <Field label={tr("title")}><input value={teamReminderForm.text} onChange={(e) => setTeamReminderForm({ ...teamReminderForm, text: e.target.value })} /></Field>
+                  <div className="sheet-grid">
+                    <Field label={tr("remindAt")}><input type="datetime-local" value={teamReminderForm.due_at} onChange={(e) => setTeamReminderForm({ ...teamReminderForm, due_at: e.target.value })} /></Field>
+                    <Field label={tr("recurring")}>
+                      <select value={teamReminderForm.recurrence} onChange={(e) => setTeamReminderForm({ ...teamReminderForm, recurrence: e.target.value as Reminder["recurrence"] })}>
+                        <option value="once">{tr("oneTime")}</option>
+                        <option value="daily">{tr("daily")}</option>
+                        <option value="weekly">{tr("weekly")}</option>
+                        <option value="monthly">{tr("monthly")}</option>
+                      </select>
+                    </Field>
+                  </div>
+                  <Button onClick={() => void createTeamReminder()} disabled={!teamReminderForm.text.trim() || !teamReminderForm.due_at || busy === "team-reminder"}>
+                    <Icon name="bell" size={17} />{tr("addReminder")}
+                  </Button>
+                </Drawer>
+              ) : null}
+
+              <Drawer title={tr("groupsAndInvites")} icon="plus">
+                {groupFormFields}
+              </Drawer>
+            </>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+
+  /* ---------------------------------------------------------------- reminders view */
+  const upcomingReminders = [...reminders].sort(byDue);
+  const reminderDays: { date: Date; items: Reminder[] }[] = [];
+  for (const r of upcomingReminders) {
+    const d = startOfDay(new Date(r.due_at));
+    const last = reminderDays[reminderDays.length - 1];
+    if (last && isSameDay(last.date, d)) last.items.push(r);
+    else reminderDays.push({ date: d, items: [r] });
+  }
+
+  const messagesTab = (
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="view-head">
+        <div>
+          <h1 className="view-title">{tr("tabReminders")}</h1>
+          <p className="view-sub">{tr("remindersSub")}</p>
+        </div>
+        <div className="view-head-side">
+          <button type="button" className="round-add" aria-label={tr("addQuick")} title={tr("addQuick")} onClick={() => openNew("reminder", dateInputValue(today))}>
+            <Icon name="plus" size={22} stroke={2.4} />
+          </button>
+        </div>
+      </div>
+
+      {reminderDays.length === 0 ? (
+        <Card>
+          <Empty text={tr("noReminders")} icon="bell" />
+          <div className="row" style={{ justifyContent: "center" }}>
+            <Button onClick={() => openNew("reminder", dateInputValue(today))}><Icon name="plus" size={17} />{tr("addReminder")}</Button>
+          </div>
+        </Card>
+      ) : reminderDays.map((g) => {
+        const isDayToday = isSameDay(g.date, today);
+        return (
+          <div key={g.date.getTime()} className="rem-day">
+            <div className={`rem-day-head ${isDayToday ? "today" : ""}`}>
+              <span>{relativeDayLabel(g.date, today, lang, calendar, n, { today: tr("today"), tomorrow: tr("tomorrow"), yesterday: tr("yesterday") })}</span>
+              <span className="line" />
+              <span className="num">{n(g.items.length)}</span>
+            </div>
+            {g.items.map((r) => (
+              <div key={r.id} className="rem-item">
+                <div className="rem-time num">{n(minutesToClock(minutesOfDay(new Date(r.due_at))))}</div>
+                <div className={`rem-card ${r.status === "done" ? "done" : ""}`}>
+                  <button type="button" className="rem-open" onClick={() => openReminder(r)}>
+                    <span className="rem-text">{r.text}</span>
+                    <span className="rem-meta">
+                      <Badge tone={r.status === "done" ? "muted" : r.status === "failed" ? "coral" : "gold"}>{tr(STATUS_KEY[r.status] || r.status)}</Badge>
+                      <Badge tone="muted">{r.recurrence === "once" ? tr("oneTime") : tr(RECURRENCE_KEY[r.recurrence] || r.recurrence)}</Badge>
+                      {r.group_id ? <Badge tone="coral"><Icon name="users" size={12} />{tr("teamReminder")}</Badge> : null}
+                      <span className="num" style={{ fontSize: 11 }}>{r.timezone}</span>
+                    </span>
+                  </button>
+                  <div className="rem-actions">
+                    {r.status !== "done" ? (
+                      <Button size="sm" variant="soft" onClick={() => void setReminderStatus(r, "done")}><Icon name="check" size={15} />{tr("done")}</Button>
+                    ) : null}
+                    <Button size="sm" variant="ghost" onClick={() => void snoozeReminder(r)}><Icon name="clock" size={15} />{tr("snooze30")}</Button>
+                    <IconButton icon="send" className="sm" label={`${tr("openBot")}: ${r.text}`} onClick={() => openBotLink(`reminder_${r.id}`)} />
+                    <IconButton icon="trash" tone="danger" className="sm" label={`${tr("delete")} ${r.text}`} onClick={() => void deleteReminder(r)} />
+                  </div>
                 </div>
               </div>
-              <Button variant="danger" onClick={() => void run(`del-rem-${r.id}`, async () => { await api.deleteReminder(r.id); setReminders((v) => v.filter((x) => x.id !== r.id)); }, tr("deleted"))}>{tr("delete")}</Button>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => void run(`done-rem-${r.id}`, async () => { const updated = await api.patchReminder(r.id, { status: "done" }); setReminders((v) => v.map((x) => x.id === r.id ? { ...x, ...updated } : x)); }, tr("saved"))}>{tr("done")}</Button>
-              <Button variant="secondary" onClick={() => void run(`snooze-rem-${r.id}`, async () => { const next = new Date(Date.now() + 30 * 60 * 1000).toISOString(); const updated = await api.patchReminder(r.id, { due_at: next, status: "snoozed" }); setReminders((v) => v.map((x) => x.id === r.id ? { ...x, ...updated } : x)); }, tr("saved"))}>{tr("snooze")}</Button>
-              <Button variant="secondary" onClick={() => openBotLink(`reminder_${r.id}`)}>{tr("openBot")}</Button>
-            </div>
-          </Card>
-        ))}
-      </div>
+            ))}
+          </div>
+        );
+      })}
     </div>
   );
+
+  /* ---------------------------------------------------------------- support view */
   const supportTab = (
-    <div className="space-y-4">
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="view-head">
+        <div>
+          <h1 className="view-title">{tr("support")}</h1>
+          <p className="view-sub">{tr("supportTitle")}</p>
+        </div>
+      </div>
+
+      <Card className="support-hero">
+        <span className="sun-badge"><Icon name="heart" size={26} /></span>
+        <h2>{tr("supportHeroTitle")}</h2>
+        <p>{tr("supportBody")}</p>
+        {me?.settings.supporter_badge ? (
+          <div className="row" style={{ justifyContent: "center", marginTop: 10 }}>
+            <Badge tone="gold"><Icon name="spark" size={13} />{tr("badgeOn")}</Badge>
+          </div>
+        ) : null}
+      </Card>
+
       <Card>
-        <SectionTitle title={tr("supportTitle")} action={me?.settings.supporter_badge ? <Badge>⭐ {tr("supporterBadge")}</Badge> : undefined} />
-        <p className="muted text-sm mb-4">{tr("supportBody")}</p>
-        <div className="flex flex-wrap gap-2 mb-4">
+        <SectionTitle title={tr("chooseAmount")} hint={`${n(1)}–${n(MAX_STARS)} ${tr("starsWord")}`} />
+        <div className="star-grid">
           {PRESET_STARS.map((v) => (
-            <button key={v} onClick={() => { setStars(v); setCustomStars(String(v)); }} className={`px-4 py-2 rounded-xl border ${stars === v ? "border-[var(--gold)] bg-[rgba(215,180,106,0.12)] text-[var(--gold)]" : "border-[var(--border)] bg-[var(--card2)]"}`}>
-              {n(v)} ⭐
+            <button key={v} type="button" className="star-opt num" aria-pressed={stars === v} onClick={() => { setStars(v); setCustomStars(String(v)); }}>
+              <Icon name="spark" size={15} />{n(v)}
             </button>
           ))}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-          <Field label={tr("customStars")}>
-            <input value={customStars} onChange={(e) => { setCustomStars(e.target.value); setStars(Math.max(1, num(e.target.value, 1))); }} />
+        <div className="form-grid two section-gap" style={{ alignItems: "end" }}>
+          <Field label={`${tr("customAmount")} (${tr("starsWord")})`}>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_STARS}
+              value={customStars}
+              onChange={(e) => {
+                const raw = e.target.value.replace(/[^0-9]/g, "");
+                setCustomStars(raw);
+                const parsed = Math.floor(num(raw, 1));
+                setStars(Math.min(MAX_STARS, Math.max(1, parsed)));
+              }}
+            />
           </Field>
-          <Button onClick={() => void run("invoice", async () => {
-            const amount = Math.max(1, Math.floor(stars));
-            const r = await api.invoiceLink(amount);
-            if (r?.url) {
-              const tg = (window as unknown as { Telegram?: { WebApp?: { openInvoice?: (url: string, cb?: (s: string) => void) => void; openLink?: (url: string) => void } } }).Telegram?.WebApp;
-              if (tg?.openInvoice) tg.openInvoice(r.url, () => undefined);
-              else if (tg?.openLink) tg.openLink(r.url);
-              else window.open(r.url, "_blank");
-            }
-          }, tr("saved"))}>{tr("createInvoice")}</Button>
+          <Button onClick={() => void makeInvoice()} disabled={busy === "invoice"}><Icon name="send" size={17} />{tr("createInvoice")}</Button>
         </div>
+        <p className="sheet-note" style={{ marginTop: 8 }}>{tr("maxStarsHint")}</p>
       </Card>
 
       <Card>
-        <SectionTitle title={tr("exportData")} />
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => void run("export-json2", async () => { const r = await api.exportData("json"); download(r.filename || "export.json", r.content); }, tr("download"))}>{tr("exportJson")}</Button>
-          <Button variant="secondary" onClick={() => void run("export-csv2", async () => { const r = await api.exportData("csv"); download(r.filename || "export.csv", r.content); }, tr("download"))}>{tr("exportCsv")}</Button>
+        <SectionTitle title={tr("exportData")} hint={tr("dataAndPrivacy")} />
+        <div className="btn-row">
+          <Button variant="ghost" onClick={() => void exportFile("json")}><Icon name="download" size={17} />{tr("exportJson")}</Button>
+          <Button variant="ghost" onClick={() => void exportFile("csv")}><Icon name="download" size={17} />{tr("exportCsv")}</Button>
+        </div>
+        <div className="hr" style={{ margin: "14px 0" }} />
+        <div className="sec-head" style={{ marginBottom: 4 }}>
+          <h2 style={{ fontSize: 15, color: "var(--rose-ink)" }}>{tr("dangerTitle")}</h2>
+        </div>
+        <p className="sheet-note">{tr("dangerBody")}</p>
+        <div style={{ marginTop: 10 }}>
+          <Button variant="danger" onClick={() => void deleteMe()} disabled={busy === "delete-me"}><Icon name="trash" size={17} />{tr("deleteMyData")}</Button>
         </div>
       </Card>
     </div>
   );
 
+  /* ---------------------------------------------------------------- quick add / edit sheet */
+  const editingTodoHasTime = quick?.type === "todo" && quick.mode === "edit" && !!todos.find((x) => x.id === quick.id)?.due_at;
+  const quickSheet = quick ? (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setQuick(null); }}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="quick-title">
+        <div className="sheet-grab" />
+        <div className="sheet-head">
+          <div>
+            <h2 id="quick-title">
+              {quick.mode === "new"
+                ? (quick.type === "todo" ? tr("quickTitleTodo") : tr("quickTitleReminder"))
+                : `${tr("edit")} · ${quick.type === "todo" ? tr("quickTodo") : tr("quickReminder")}`}
+            </h2>
+            <p className="sheet-sub">
+              {quick.date ? dayLabel(new Date(`${quick.date}T12:00:00`), lang, calendar, n) : ""}{quick.time ? ` · ${n(quick.time)}` : ""}
+            </p>
+          </div>
+          <IconButton icon="x" label={tr("close")} onClick={() => setQuick(null)} />
+        </div>
+        {quick.mode === "new" ? (
+          <div className="seg" role="tablist" aria-label={tr("addQuick")}>
+            <button type="button" role="tab" aria-selected={quick.type === "todo"} onClick={() => setQuick({ ...quick, type: "todo", time: "" })}>
+              <Icon name="check" size={16} />{tr("quickTodo")}
+            </button>
+            <button type="button" role="tab" aria-selected={quick.type === "reminder"} onClick={() => setQuick({ ...quick, type: "reminder", time: quick.time || defaultReminderTime(quick.date) })}>
+              <Icon name="bell" size={16} />{tr("quickReminder")}
+            </button>
+          </div>
+        ) : null}
+        <div className="form-grid">
+          <Field label={quick.type === "todo" ? tr("title") : tr("body")}>
+            <input
+              autoFocus
+              value={quick.title}
+              onChange={(e) => setQuick({ ...quick, title: e.target.value })}
+              placeholder={quick.type === "todo" ? tr("quickTitleTodo") : tr("quickTitleReminder")}
+            />
+          </Field>
+          {quick.type === "todo" ? (
+            <Field label={tr("notesOptional")}>
+              <textarea rows={2} value={quick.notes} onChange={(e) => setQuick({ ...quick, notes: e.target.value })} />
+            </Field>
+          ) : null}
+          <div className="sheet-grid">
+            <Field label={tr("whenDate")}>
+              <input type="date" value={quick.date} onChange={(e) => setQuick({ ...quick, date: e.target.value })} />
+            </Field>
+            <Field label={tr("whenTime")}>
+              <input type="time" value={quick.time} onChange={(e) => setQuick({ ...quick, time: e.target.value })} />
+            </Field>
+          </div>
+          {quick.type === "todo" && !editingTodoHasTime ? (
+            <p className="sheet-note" style={{ marginTop: -4 }}>{tr("noTimeHint")}</p>
+          ) : null}
+          {quick.type === "reminder" ? (
+            <Field label={tr("recurring")}>
+              <select value={quick.recurrence} onChange={(e) => setQuick({ ...quick, recurrence: e.target.value as Reminder["recurrence"] })}>
+                <option value="once">{tr("oneTime")}</option>
+                <option value="daily">{tr("daily")}</option>
+                <option value="weekly">{tr("weekly")}</option>
+                <option value="monthly">{tr("monthly")}</option>
+              </select>
+            </Field>
+          ) : null}
+        </div>
+        <div className="sheet-actions">
+          {quick.mode === "edit" && quick.type === "reminder" && quick.status !== "done" ? (
+            <Button variant="soft" onClick={() => void quickReminderDone()} disabled={busy === "quick"}>
+              <Icon name="check" size={17} />{tr("done")}
+            </Button>
+          ) : null}
+          {quick.mode === "edit" ? (
+            <Button variant="danger" onClick={() => void deleteQuick()} disabled={busy === "quick"} ariaLabel={tr("delete")}>
+              <Icon name="trash" size={17} />{tr("delete")}
+            </Button>
+          ) : null}
+          <Button onClick={() => void saveQuick()} disabled={busy === "quick" || !quick.title.trim()}>
+            <Icon name={quick.type === "todo" ? "check" : "bell"} size={17} />
+            {busy === "quick" ? tr("loading") : quick.type === "todo" ? tr("saveTodo") : tr("saveReminder")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  /* ---------------------------------------------------------------- shell */
   const body = tab === "personal" ? personal : tab === "group" ? groupTab : tab === "messages" ? messagesTab : supportTab;
+  const dockItems: { id: Tab; label: string; icon: IconName }[] = [
+    { id: "personal", label: tr("tabToday"), icon: "calendar" },
+    { id: "group", label: tr("tabTeam"), icon: "users" },
+    { id: "messages", label: tr("tabReminders"), icon: "bell" },
+    { id: "support", label: tr("support"), icon: "heart" },
+  ];
 
   return (
-    <div className={rtl ? "rtl" : ""}>
-      <div className="max-w-5xl mx-auto px-4 pt-5 safe-bottom">
-        {header}
-        {notice && <div className={`mb-4 p-3 rounded-xl text-sm ${notice.kind === "ok" ? "bg-emerald-500/15 text-emerald-200 border border-emerald-500/20" : "bg-red-500/15 text-red-200 border border-red-500/20"}`}>{notice.text}</div>}
-        {onboardingCard}
-        {settingsPanel}
-        <div className="fade-in" key={tab}>{body}</div>
-      </div>
+    <div className="app" dir={rtl ? "rtl" : "ltr"}>
+      <main className="app-col app-main" id="main">
+        {onboarding ? onboardingScreen : (
+          <>
+            <header className="topbar">
+              <div className="brand">
+                <span className="brand-mark"><Icon name="sun" size={18} /></span>
+                <span className="brand-text">
+                  <span className="brand-name">{tr("appName")}</span>
+                  <span className="brand-sub">
+                    {me?.first_name ? `${tr("you")}: ${me.first_name}` : ""}
+                    {me?.settings.supporter_badge ? " · ★" : ""}
+                  </span>
+                </span>
+              </div>
+              <div className="top-actions">
+                <button
+                  type="button"
+                  className="round-add"
+                  aria-label={tr("addQuick")}
+                  title={tr("addQuick")}
+                  onClick={() => openNew("todo", dateInputValue(tab === "personal" ? selectedDate : today))}
+                >
+                  <Icon name="plus" size={22} stroke={2.4} />
+                </button>
+                <button type="button" className="iconbtn" aria-label={tr("settings")} title={tr("settings")} onClick={() => setShowSettings(true)}>
+                  <Icon name="gear" size={19} />
+                </button>
+              </div>
+            </header>
+            <div className="fade-in" key={tab}>{body}</div>
+          </>
+        )}
+      </main>
 
-      <nav className="tabbar">
-        <div className="max-w-5xl mx-auto grid grid-cols-4 gap-1 px-2 py-2">
-          {([
-            ["personal", tr("personal"), "◔"],
-            ["group", tr("group"), "◍"],
-            ["messages", tr("messages"), "◌"],
-            ["support", tr("support"), "★"]
-          ] as const).map(([id, label, icon]) => (
-            <button key={id} onClick={() => setTab(id)} className={`py-2 rounded-xl text-xs font-medium ${tab === id ? "text-[var(--gold)] bg-[rgba(215,180,106,0.1)]" : "text-[var(--muted)]"}`}>
-              <div className="text-base leading-none mb-1">{icon}</div>
-              <div>{label}</div>
+      {!onboarding ? (
+        <nav className="dock" aria-label={tr("appName")}>
+          {dockItems.map((it) => (
+            <button key={it.id} type="button" aria-current={tab === it.id ? "page" : undefined} onClick={() => setTab(it.id)}>
+              <Icon name={it.icon} size={22} />
+              <span>{it.label}</span>
             </button>
           ))}
+        </nav>
+      ) : null}
+
+      {notice ? (
+        <div className={`toast ${notice.kind === "err" ? "err" : ""}`} role="status" aria-live="polite">
+          <Icon name={notice.kind === "err" ? "flag" : "check"} size={16} />{notice.text}
         </div>
-      </nav>
+      ) : null}
+      {quickSheet}
+      {settingsSheet}
     </div>
   );
 }

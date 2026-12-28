@@ -56,7 +56,7 @@ AGGREGATIONS = {"weighted_sum", "weighted_average", "plain_sum", "product", "for
 ALLOWED_NODES = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.UAdd, ast.USub, ast.Constant, ast.Name, ast.Load)
 
 
-def validate_rule(rule: ScoreRule) -> ScoreRule:
+def validate_rule(rule: ScoreRule, bands: list[GradeBand] | None = None) -> ScoreRule:
     if rule.score_min > rule.score_max:
         raise ValueError("score_min must be <= score_max")
     if rule.weight_min > rule.weight_max:
@@ -67,7 +67,20 @@ def validate_rule(rule: ScoreRule) -> ScoreRule:
         raise ValueError("Unsupported aggregation")
     if rule.aggregation == "formula":
         validate_formula(rule.formula)
+    if bands is not None:
+        validate_bands(bands)
     return rule
+
+
+def validate_bands(bands: list[GradeBand]) -> list[GradeBand]:
+    if len(bands) > 50:
+        raise ValueError("Too many grade bands")
+    for band in bands:
+        if not isinstance(band.min_percent, Decimal) or not band.min_percent.is_finite():
+            raise ValueError("Invalid grade band threshold")
+        if not isinstance(band.label, str) or not band.label.strip() or len(band.label) > 32:
+            raise ValueError("Grade band labels must be 1-32 characters")
+    return bands
 
 
 def validate_formula(formula: str) -> str:
@@ -82,7 +95,9 @@ def validate_formula(formula: str) -> str:
             raise ValueError("Formula contains unsupported expression")
         if isinstance(node, ast.Name) and node.id not in {"weight", "score"}:
             raise ValueError("Formula may only use weight and score")
-        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
+        if isinstance(node, ast.Constant) and (
+            isinstance(node.value, bool) or not isinstance(node.value, (int, float))
+        ):
             raise ValueError("Formula constants must be numbers")
     return formula
 
@@ -136,7 +151,7 @@ def grade_for(percent: Decimal, bands: list[GradeBand] | None = None) -> str:
 
 
 def calculate(rows: Iterable[RowInput], rule: ScoreRule, bands: list[GradeBand] | None = None) -> dict:
-    validate_rule(rule)
+    validate_rule(rule, bands or DEFAULT_GRADE_SCALE)
     normalized = _normalize_rows(rows, rule)
     items = []
     for row in normalized:
@@ -170,6 +185,10 @@ def calculate(rows: Iterable[RowInput], rule: ScoreRule, bands: list[GradeBand] 
         total = sum((safe_eval_formula(rule.formula, w, s) for w, s in pairs), Decimal("0"))
         max_possible = sum((safe_eval_formula(rule.formula, w, rule.score_max) for w in weights), Decimal("0"))
 
-    percent = Decimal("0") if max_possible == 0 else (total / max_possible) * Decimal("100")
-    # Clamp display percent for out-of-range formula results but keep honest total.
+    if max_possible == 0:
+        percent = Decimal("0")
+    elif rule.normalize_percent:
+        percent = (total / max_possible) * Decimal("100")
+    else:
+        percent = total
     return {"items": items, "total": str(q(total)), "max_possible": str(q(max_possible)), "percent": str(q(percent)), "grade": grade_for(percent, bands), "count": len(items)}

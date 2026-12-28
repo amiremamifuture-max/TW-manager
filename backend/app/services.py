@@ -1,7 +1,7 @@
 ﻿from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from core.scoring import ScoreRule, GradeBand, RowInput, calculate, DEFAULT_GRADE_SCALE
+from core.scoring import D, ScoreRule, GradeBand, RowInput, calculate, DEFAULT_GRADE_SCALE, validate_bands
 
 
 def utcnow():
@@ -35,7 +35,15 @@ def bands_from_model(rule) -> list[GradeBand]:
     data = rule.grade_scale or []
     if not data:
         return DEFAULT_GRADE_SCALE
-    return [GradeBand(Decimal(str(item["min_percent"])), str(item["label"])) for item in data]
+    if not isinstance(data, list) or len(data) > 50:
+        raise ValueError("Invalid grade scale")
+    bands: list[GradeBand] = []
+    for item in data:
+        if not isinstance(item, dict) or "min_percent" not in item or "label" not in item:
+            raise ValueError("Each grade band needs min_percent and label")
+        bands.append(GradeBand(D(item["min_percent"]), str(item["label"])))
+    validate_bands(bands)
+    return bands
 
 
 def calc_entries(entries, rule_model) -> dict:

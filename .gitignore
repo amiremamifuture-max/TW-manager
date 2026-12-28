@@ -3,8 +3,11 @@ __pycache__/
 .venv/
 node_modules/
 dist/
+logs/
+.qwen/
 *.db
 *.sqlite3
 *.egg-info/
 .pytest_cache/
 .dev.vars
+docs/redesign-daylight/shots/

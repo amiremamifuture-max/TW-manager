@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     app_url: str = "http://localhost:8000"
     webhook_secret: str = ""
     admin_user_ids: str = ""
+    dev_user_id: int = 0
 
 
 @lru_cache

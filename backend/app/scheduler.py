@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 import asyncio
+import logging
 from datetime import datetime, timezone
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -11,6 +12,7 @@ from .i18n import t
 from .models import GroupMember, Reminder, User
 from .services import next_due
 
+logger = logging.getLogger(__name__)
 _task: asyncio.Task | None = None
 _scheduler = None
 
@@ -35,20 +37,29 @@ async def deliver_due() -> None:
                         recipients = list((await db.scalars(select(GroupMember.user_id).where(GroupMember.group_id == reminder.group_id))).all())
                 else:
                     recipients = [reminder.target_user_id or reminder.user_id]
+                # Respect each recipient's notification preference.
+                wanted = list(dict.fromkeys(recipients))
+                if wanted:
+                    people = (await db.scalars(select(User).options(selectinload(User.settings)).where(User.id.in_(wanted)))).all()
+                    enabled = {u.id: (u.settings.notifications_enabled if u.settings else True) for u in people}
+                    recipients = [uid for uid in wanted if enabled.get(uid, True)]
+                else:
+                    recipients = []
                 buttons = [[InlineKeyboardButton(text=t(lang, "done"), callback_data=f"reminder:done:{reminder.id}"), InlineKeyboardButton(text=t(lang, "snooze"), callback_data=f"reminder:snooze:{reminder.id}")]]
                 if settings().webapp_url.startswith("https://"):
                     buttons.append([InlineKeyboardButton(text=t(lang, "open_in_app"), web_app=WebAppInfo(url=settings().webapp_url))])
                 markup = InlineKeyboardMarkup(inline_keyboard=buttons)
                 sent = 0
-                errors = []
-                for chat_id in dict.fromkeys(recipients):
+                errors: list[str] = []
+                for chat_id in recipients:
                     try:
                         await bot.send_message(chat_id, f"⏰ {reminder.text}", reply_markup=markup)
                         sent += 1
                     except Exception as exc:
                         errors.append(str(exc))
-                if sent:
-                    reminder.last_sent_at = now
+                if sent or not recipients:
+                    # No opted-in recipients counts as handled so it does not retry forever.
+                    reminder.last_sent_at = now if sent else reminder.last_sent_at
                     reminder.attempts = 0
                     reminder.last_error = ""
                     following = next_due(reminder.due_at, reminder.recurrence)
@@ -71,8 +82,10 @@ async def _loop():
     while True:
         try:
             await deliver_due()
+        except asyncio.CancelledError:
+            raise
         except Exception:
-            pass
+            logger.exception("Reminder delivery cycle failed")
         await asyncio.sleep(60)
 
 
