@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Time &amp; Work Manager">
+  <defs>
+    <linearGradient id="clay" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9182f7"/>
+      <stop offset="0.55" stop-color="#6f5fea"/>
+      <stop offset="1" stop-color="#5442cf"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.28" cy="0.18" r="0.85">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shade" cx="0.82" cy="0.92" r="0.8">
+      <stop offset="0" stop-color="#2c1a8f" stop-opacity="0.45"/>
+      <stop offset="0.6" stop-color="#2c1a8f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe08f"/>
+      <stop offset="1" stop-color="#f0a233"/>
+    </linearGradient>
+    <clipPath id="clip"><rect x="8" y="8" width="112" height="112" rx="33"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect x="8" y="8" width="112" height="112" fill="url(#clay)"/>
+    <rect x="8" y="8" width="112" height="112" fill="url(#sheen)"/>
+    <rect x="8" y="8" width="112" height="112" fill="url(#shade)"/>
+    <rect x="11" y="11" width="106" height="106" rx="30" fill="none" stroke="#ffffff" stroke-opacity="0.32" stroke-width="3"/>
+  </g>
+  <circle cx="62" cy="70" r="29" fill="none" stroke="#ffffff" stroke-width="10.5" stroke-linecap="round"/>
+  <path d="M48.5 70.5l10 10 20.5-23" fill="none" stroke="#ffffff" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="97" cy="31" r="11" fill="url(#sun)" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"/>
+  <circle cx="93" cy="27" r="3.2" fill="#ffffff" fill-opacity="0.6"/>
+</svg>

@@ -99,6 +99,12 @@ Planning presets (one-tap options in the quick-add sheet + table drawer; all bil
 - **Pre-JS boot splash** (`index.html`): the old centred spinner mark is replaced by a static skeleton shaped like the app — topbar (brand mark + two text lines + two round actions), heading + chip, 3-part segmented control (active violet), a clay timeline card with 5 hour rules + 4 coloured blocks (violet / rose / butter / soft) + a rose "now" line, and a 4-slot dock; sheen animation on blocks (disabled for `prefers-reduced-motion`), light + dark via `prefers-color-scheme`.
 - **React loading state** (`AppSkeleton` in `components.tsx`, used while `/api/*` loads): same layout with the real theme tokens — `.skel-mark`, `.skel-seg` (active violet), `.skel-tl` with `.skel-hour` rules, `.skel-block` (violet/rose/butter/soft with staggered `.shimmer`), `.skel-now`, `.dock.skel-dock`; `sr-only role="status"` keeps the loading label for screen readers.
 
+## App logo
+
+- `web/public/logo.svg` (128×128): clay badge — rounded square (rx 33) with the violet clay gradient + top-left sheen + bottom-right shade + inner rim highlight; a white clock ring with a check-mark hand (time + done), and a small butter-yellow clay sun at the top-right (the app's old "sun" motif). Same file is used as `favicon.svg`.
+- Placed in the **topbar** (`<img class="brand-logo" src="/logo.svg">` inside `.brand-mark`, 42×42, `brand-mark` loses its own gradient/shadow so the badge isn't doubled), in the **boot splash** (`index.html` `.b-logo`), and in the **React loading skeleton** (`AppSkeleton` `.skel-logo`).
+- Exports in the workspace `outputs/`: `logo.svg`, `logo-512.png`, `logo-192.png`, `logo-64.png` (rendered from the SVG in headless Chrome, transparent background).
+
 ## Build / verify
 
 ```powershell

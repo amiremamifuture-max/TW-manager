@@ -2098,7 +2098,7 @@ export default function App() {
           <>
             <header className="topbar">
               <div className="brand">
-                <span className="brand-mark"><Icon name="sun" size={18} /></span>
+                <span className="brand-mark"><img className="brand-logo" src="/logo.svg" alt="" width={42} height={42} /></span>
                 <span className="brand-text">
                   <span className="brand-name">{tr("appName")}</span>
                   <span className="brand-sub">

@@ -21,7 +21,7 @@
       #boot * { box-sizing: border-box; }
       .b-top { display: flex; align-items: center; justify-content: space-between; min-height: 58px; }
       .b-brand { display: flex; align-items: center; gap: 10px; }
-      .b-mark { width: 42px; height: 42px; border-radius: 15px; background: var(--violet); box-shadow: 0 4px 10px rgba(86, 70, 214, 0.3); display: block; position: relative; overflow: hidden; }
+      .b-logo { width: 42px; height: 42px; border-radius: 15px; display: block; box-shadow: 0 4px 10px rgba(86, 70, 214, 0.3); }
       .b-lines { display: grid; gap: 6px; }
       .b-lines b, .b-title, .b-chip, .b-sub { display: block; height: 11px; border-radius: 99px; background: var(--s2); position: relative; overflow: hidden; }
       .b-acts { display: flex; gap: 10px; }
@@ -37,7 +37,7 @@
       .b-tl { position: relative; height: 330px; }
       .b-rule { position: absolute; inset-inline: 0; height: 2px; border-radius: 2px; background: rgba(108, 92, 231, 0.12); display: block; }
       .b-block { position: absolute; height: 46px; border-radius: 18px; overflow: hidden; box-shadow: 0 4px 9px rgba(86, 70, 214, 0.28); display: block; }
-      .b-block::after, .b-mark::after, .b-title::after, .b-chip::after, .b-seg i::after {
+      .b-block::after, .b-title::after, .b-chip::after, .b-seg i::after {
         content: ""; position: absolute; inset: 0; transform: translateX(-100%);
         background: linear-gradient(100deg, transparent 25%, var(--sheen) 50%, transparent 75%); animation: bs 1.3s ease-in-out infinite; }
       .b-violet { background: var(--violet); }
@@ -61,14 +61,14 @@
         .b-rule { background: rgba(180, 170, 255, 0.12); }
         .b-dock { background: rgba(36, 33, 72, 0.97); }
       }
-      @media (prefers-reduced-motion: reduce) { .b-block::after, .b-mark::after, .b-title::after, .b-chip::after, .b-seg i::after { animation: none; opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) { .b-block::after, .b-title::after, .b-chip::after, .b-seg i::after { animation: none; opacity: 0; } }
     </style>
   </head>
   <body>
     <div id="root">
       <div id="boot" role="status" aria-live="polite">
         <div class="b-top">
-          <div class="b-brand"><i class="b-mark"></i><div class="b-lines"><b style="width:104px"></b><b style="width:62px;height:9px"></b></div></div>
+          <div class="b-brand"><img class="b-logo" src="/logo.svg" alt="" width="42" height="42" /><div class="b-lines"><b style="width:104px"></b><b style="width:62px;height:9px"></b></div></div>
           <div class="b-acts"><i></i><i></i></div>
         </div>
         <div class="b-head"><b class="b-title"></b><b class="b-chip"></b></div>

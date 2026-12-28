@@ -1267,3 +1267,7 @@ html[data-theme="dark"] .skel::after, html.dark .skel::after { background: linea
 .skel-dock { pointer-events: none; }
 .skel-dock > span { height: 58px; border-radius: 25px; }
 .skel-dock .skel-dock-on { background: var(--violet-grad); box-shadow: var(--clay-raised-sm); }
+/* App logo in the topbar (clay badge with clock-check + sun) */
+.brand-mark { background: transparent; color: inherit; box-shadow: none; border-radius: 15px; overflow: visible; }
+.brand-logo { width: 42px; height: 42px; display: block; border-radius: 15px; box-shadow: 0 4px 10px rgba(86, 70, 214, 0.32); }
+.skel-logo { width: 42px; height: 42px; flex: none; border-radius: 15px; display: block; box-shadow: var(--clay-raised-sm); }

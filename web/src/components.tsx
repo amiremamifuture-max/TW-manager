@@ -121,7 +121,7 @@ export function AppSkeleton(props: { label: string }) {
       <div className="skel-app" aria-hidden="true">
         <div className="topbar">
           <div className="brand">
-            <span className="skel skel-mark" />
+            <img src="/logo.svg" className="skel-logo" alt="" width={42} height={42} />
             <span className="skel-col">
               <span className="skel skel-line" style={{ width: 104 }} />
               <span className="skel skel-line" style={{ width: 62, height: 9 }} />
