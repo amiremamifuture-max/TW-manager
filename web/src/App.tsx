@@ -1113,6 +1113,14 @@ export default function App() {
             </button>
           ) : null}
 
+          {dayTodos.length === 0 && dayReminders.length === 0 ? (
+            <div className="card tl-empty">
+              <span className="tl-empty-ic"><Icon name="calendar" size={26} /></span>
+              <b>{tr("emptyDayTitle")}</b>
+              <span className="tl-empty-sub">{tr("emptyDayHint")}</span>
+              <Button size="sm" onClick={() => openNew("todo", dateInputValue(selectedDate), "09:00")}><Icon name="plus" size={15} />{tr("addTodo")}</Button>
+            </div>
+          ) : null}
           <DayTimeline
             date={selectedDate}
             todos={dayTodos}
@@ -1124,15 +1132,16 @@ export default function App() {
             onSlot={(hour) => openNew("todo", dateInputValue(selectedDate), `${pad2(hour)}:00`)}
             onTodo={openTodo}
             onReminder={openReminder}
+            onToggleTodo={(todo) => void toggleTodo(todo)}
           />
           <div className="tl-legend">
             <span><i style={{ background: "var(--violet)" }} />{tr("legendTask")}</span>
             <span><i style={{ background: "var(--rose-marker)" }} />{tr("legendReminder")}</span>
             <span><i style={{ background: "var(--line-strong)" }} />{tr("legendDone")}</span>
           </div>
-          <p className="sec-hint" style={{ marginTop: 6 }}>
-            {dayTodos.length === 0 && dayReminders.length === 0 ? tr("noItemsToday") : tr("timelineHint")}
-          </p>
+          {dayTodos.length === 0 && dayReminders.length === 0 ? null : (
+            <p className="sec-hint" style={{ marginTop: 6 }}>{tr("timelineHint")}</p>
+          )}
 
           {offTodos.length > 0 ? (
             <div className="section-gap">

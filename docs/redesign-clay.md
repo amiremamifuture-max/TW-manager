@@ -67,6 +67,15 @@ Planning presets (one-tap options in the quick-add sheet + table drawer; all bil
 - **All-done celebration**: tick the last open task of today → clay modal card with a spark badge and 12-dot CSS confetti (`.celebrate`, `CELEBRATE_DOTS`), success haptic, auto-dismiss after 2.8 s or on tap. Only fires for tasks due today.
 - Extra haptics: preset/time/template chips, quick-sheet type switch, opening the add/edit sheet, settings button, calendar arrows/swipes.
 
+## Timeline upgrade: done checkbox in blocks, collapsible empty hours, empty-day state
+
+- **Done checkbox on timeline tasks** (`views.tsx` DayTimeline): every todo block is now a `div[role=button]` with an inner round `.blk-tick` checkbox (reminders keep their bell, no tick). Ticking calls `onToggleTodo` → `toggleTodo` (same haptic/burst/celebration path), `stopPropagation` so the edit sheet doesn't open; the block switches to `.done` (inset grey + strikethrough). Keyboard: the outer block only reacts to Enter/Space on itself, inner tick handles its own key.
+- **Collapsible empty hours**: the timeline no longer draws 07:00–23:00 unconditionally. Hours touched by a block (45 min footprint) or by the "now" line always stay visible; every run of 2+ empty hours folds into a `.tl-gap` pill ("۵ ساعت خالی · ۱۰:۰۰–۱۵:۰۰"). Tapping expands the real hour rows with their add-taps (`aria-expanded`, `.tl-gap.open`), tapping again collapses. Geometry is computed in `DayTimeline` (segments + `yOfHour`), hour rules are explicit `.tl-rule` lines instead of a repeating background, block tops and the "now" line use `yForMinutes()`.
+  - Seeded day: grid 1380px → 884px (1 gap: 21:00–23:00). Day with 3 items: 208px (2 gaps).
+  - Empty day: a single "16 empty hours 07:00–23:00" pill (44px) that expands to all 16 add-slots; above it a friendly `.tl-empty` card with a primary "Add task" button (09:00) instead of the old bare hint line.
+- New icons `chevronDown` / `chevronUp`; new i18n keys `emptyHours`, `emptyDayTitle`, `emptyDayHint` (en + fa).
+- Styles: `.tl-rule`, `.tl-gap`, `.tl-empty*`, `.blk-tick`, `.tl-block.has-tick`.
+
 ## Build / verify
 
 ```powershell

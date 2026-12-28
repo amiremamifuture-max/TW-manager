@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import {
   dayLabel, dayNumber, isSameDay, minutesOfDay, minutesToClock, weekdayShort, type CalendarSystem, type MonthCell,
 } from "./date";
@@ -9,15 +9,21 @@ export type Tr = (key: string) => string;
 export type N = (value: number | string) => string;
 
 const HOUR_PX = 60;
+const GAP_PX = 44;
+const GAP_HEAD = 30;
 const SLOT_MINUTES = 45;
 const DUE_BLOCK_MINUTES = 30;
 const RECURRENCE_KEY: Record<string, string> = { daily: "daily", weekly: "weekly", monthly: "monthly" };
 
 /* --------------------------------------------------------------------------
    Day timeline — hours are the axis. Every block sits at its real due time.
+   Empty runs of two hours or more fold into one tap-to-expand pill, so a day
+   with a few items fits on one screen; todos carry their own done checkbox.
    -------------------------------------------------------------------------- */
 type DayBlock = { key: string; kind: "todo" | "reminder"; id: number; title: string; minutes: number; done: boolean; sub: string };
 type PlacedBlock = DayBlock & { col: number; colCount: number };
+type HourSeg = { kind: "hour"; h: number; y: number };
+type GapSeg = { kind: "gap"; key: string; from: number; to: number; y: number; expanded: boolean };
 
 export function DayTimeline(props: {
   date: Date;
@@ -30,8 +36,11 @@ export function DayTimeline(props: {
   onSlot: (hour: number) => void;
   onTodo: (todo: Todo) => void;
   onReminder: (r: Reminder) => void;
+  onToggleTodo: (todo: Todo) => void;
 }) {
   const { date, todos, reminders, now, tr, n } = props;
+  const [openGaps, setOpenGaps] = useState<Record<string, boolean>>({});
+
   const blocks: DayBlock[] = [];
   for (const td of todos) {
     if (!td.due_at) continue;
@@ -45,9 +54,8 @@ export function DayTimeline(props: {
   }
   blocks.sort((a, b) => a.minutes - b.minutes || (a.kind === "reminder" ? -1 : 1));
 
-  // A block is ~70px tall at 60px/hour, so it visually covers ~45 minutes.
-  // Blocks in the same connected cluster that would overlap share the row in
-  // equal columns; separate clusters use the full width.
+  // A block is ~45 minutes tall at 60px/hour. Blocks in the same connected
+  // cluster that would overlap share the row in equal columns.
   const placed: PlacedBlock[] = [];
   let cluster: PlacedBlock[] = [];
   let colEnds: number[] = [];
@@ -83,63 +91,158 @@ export function DayTimeline(props: {
     endH = Math.min(24, Math.max(23, Math.ceil((Math.max(...minutes) + DUE_BLOCK_MINUTES) / 60)));
   }
   if (endH <= startH) endH = startH + 1;
-  const totalH = (endH - startH) * HOUR_PX;
-  const hourLabels = Array.from({ length: endH - startH + 1 }, (_, i) => startH + i);
-  const slotHours = Array.from({ length: endH - startH }, (_, i) => startH + i);
   const nowMinutes = minutesOfDay(now);
-  const showNow = isSameDay(now, date) && nowMinutes >= startH * 60 && nowMinutes <= endH * 60;
+  const showNowBase = isSameDay(now, date) && nowMinutes >= startH * 60 && nowMinutes <= endH * 60;
+
+  // Hours touched by an item (or by the "now" line) always stay visible.
+  const busy = new Set<number>();
+  for (const b of placed) {
+    const from = b.minutes;
+    const to = Math.min(24 * 60, b.minutes + SLOT_MINUTES);
+    for (let hh = startH; hh < endH; hh++) {
+      if (from < (hh + 1) * 60 && to > hh * 60) busy.add(hh);
+    }
+  }
+  if (showNowBase) busy.add(Math.floor(nowMinutes / 60));
+
+  // Walk the hours and fold empty runs (>= 2h) into a gap segment.
+  const segs: (HourSeg | GapSeg)[] = [];
+  const yOfHour: Record<number, number> = {};
+  let y = 0;
+  let h = startH;
+  while (h < endH) {
+    if (!busy.has(h)) {
+      let j = h;
+      while (j < endH && !busy.has(j)) j++;
+      if (j - h >= 2) {
+        const key = `${h}-${j}`;
+        const expanded = !!openGaps[key];
+        segs.push({ kind: "gap", key, from: h, to: j, y, expanded });
+        if (expanded) {
+          y += GAP_HEAD;
+          for (let k = h; k < j; k++) {
+            segs.push({ kind: "hour", h: k, y });
+            yOfHour[k] = y;
+            y += HOUR_PX;
+          }
+        } else {
+          y += GAP_PX;
+        }
+        h = j;
+        continue;
+      }
+    }
+    segs.push({ kind: "hour", h, y });
+    yOfHour[h] = y;
+    y += HOUR_PX;
+    h++;
+  }
+  const totalH = y;
+  const yForMinutes = (minutes: number): number | null => {
+    const hh = Math.floor(minutes / 60);
+    const base = yOfHour[hh];
+    if (base === undefined) return null;
+    return base + ((minutes - hh * 60) / 60) * HOUR_PX;
+  };
+  const nowY = showNowBase ? yForMinutes(nowMinutes) : null;
+  const hourSegs = segs.filter((s): s is HourSeg => s.kind === "hour");
+  const gapSegs = segs.filter((s): s is GapSeg => s.kind === "gap");
+  const toggleGap = (key: string) => setOpenGaps((g) => ({ ...g, [key]: !g[key] }));
 
   return (
     <div className="tl" style={{ "--hour": `${HOUR_PX}px` } as CSSProperties} role="group" aria-label={tr("timelineAria")}>
       <div className="tl-hours" style={{ height: totalH }} aria-hidden="true">
-        {hourLabels.map((h) => (
-          <span key={h} className="tl-hour num" style={{ top: (h - startH) * HOUR_PX }}>{n(minutesToClock(h * 60))}</span>
+        {hourSegs.map((s) => (
+          <span key={s.h} className="tl-hour num" style={{ top: s.y }}>{n(minutesToClock(s.h * 60))}</span>
         ))}
       </div>
       <div className="tl-grid" style={{ height: totalH }}>
-        {slotHours.map((h) => (
+        {hourSegs.map((s) => (
+          <span key={`rule${s.h}`} className="tl-rule" style={{ top: s.y }} aria-hidden="true" />
+        ))}
+        {hourSegs.map((s) => (
           <button
-            key={h}
+            key={`slot${s.h}`}
             type="button"
             className="tl-slot"
-            style={{ top: (h - startH) * HOUR_PX }}
-            aria-label={`${tr("addAtHour")} ${n(minutesToClock(h * 60))}`}
-            onClick={() => props.onSlot(h)}
+            style={{ top: s.y }}
+            aria-label={`${tr("addAtHour")} ${n(minutesToClock(s.h * 60))}`}
+            onClick={() => props.onSlot(s.h)}
           >
-            <span><Icon name="plus" size={13} />{tr("addAtHour")} {n(minutesToClock(h * 60))}</span>
+            <span><Icon name="plus" size={13} />{tr("addAtHour")} {n(minutesToClock(s.h * 60))}</span>
           </button>
         ))}
-        {placed.map((b) => (
+        {gapSegs.map((g) => (
           <button
-            key={b.key}
+            key={g.key}
             type="button"
-            className={`tl-block ${b.kind === "reminder" ? "coral has-ico" : ""} ${b.done ? "done" : ""}`}
-            style={{
-              top: ((b.minutes - startH * 60) / 60) * HOUR_PX,
-              insetInlineStart: `calc(${(b.col / b.colCount) * 100}% + 2px)`,
-              width: `calc(${100 / b.colCount}% - 4px)`,
-            }}
-            onClick={() => {
-              if (b.kind === "todo") {
-                const item = todos.find((x) => x.id === b.id);
-                if (item) props.onTodo(item);
-              } else {
-                const item = reminders.find((x) => x.id === b.id);
-                if (item) props.onReminder(item);
-              }
-            }}
+            className={`tl-gap ${g.expanded ? "open" : ""}`}
+            style={{ top: g.y, height: g.expanded ? GAP_HEAD : GAP_PX }}
+            aria-expanded={g.expanded}
+            onClick={() => toggleGap(g.key)}
           >
-            <span className="blk-title">{b.title}</span>
-            <span className="blk-meta">
-              <span className="num">{n(minutesToClock(b.minutes))}</span>
-              {b.sub ? ` · ${b.sub}` : ""}
-              {b.done ? ` · ${tr("done")}` : ""}
+            <span>
+              <Icon name={g.expanded ? "chevronUp" : "chevronDown"} size={14} />
+              {tr("emptyHours").replace("{m}", n(g.to - g.from))}
+              <i className="num">{n(minutesToClock(g.from * 60))}–{n(minutesToClock(g.to * 60))}</i>
             </span>
-            {b.kind === "reminder" ? <Icon name="bell" size={15} className="blk-ico" /> : null}
           </button>
         ))}
-        {showNow ? (
-          <div className="tl-now" style={{ top: ((nowMinutes - startH * 60) / 60) * HOUR_PX }}>
+        {placed.map((b) => {
+          const top = yForMinutes(b.minutes);
+          if (top === null) return null;
+          const todoItem = b.kind === "todo" ? todos.find((x) => x.id === b.id) : undefined;
+          const open = () => {
+            if (b.kind === "todo") {
+              if (todoItem) props.onTodo(todoItem);
+            } else {
+              const item = reminders.find((x) => x.id === b.id);
+              if (item) props.onReminder(item);
+            }
+          };
+          return (
+            <div
+              key={b.key}
+              role="button"
+              tabIndex={0}
+              className={`tl-block ${b.kind === "reminder" ? "coral has-ico" : "has-tick"} ${b.done ? "done" : ""}`}
+              style={{
+                top,
+                insetInlineStart: `calc(${(b.col / b.colCount) * 100}% + 2px)`,
+                width: `calc(${100 / b.colCount}% - 4px)`,
+              }}
+              onClick={open}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                open();
+              }}
+            >
+              <span className="blk-title">{b.title}</span>
+              <span className="blk-meta">
+                <span className="num">{n(minutesToClock(b.minutes))}</span>
+                {b.sub ? ` · ${b.sub}` : ""}
+                {b.done ? ` · ${tr("done")}` : ""}
+              </span>
+              {b.kind === "reminder" ? (
+                <Icon name="bell" size={15} className="blk-ico" />
+              ) : (
+                <button
+                  type="button"
+                  className={`blk-tick ${b.done ? "on" : ""}`}
+                  aria-label={`${b.done ? tr("markOpen") : tr("markDone")}: ${b.title}`}
+                  aria-pressed={b.done}
+                  onClick={(e) => { e.stopPropagation(); if (todoItem) props.onToggleTodo(todoItem); }}
+                >
+                  <Icon name="check" size={13} stroke={3} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {nowY !== null ? (
+          <div className="tl-now" style={{ top: nowY }}>
             <em className="num">{tr("now")} {n(minutesToClock(nowMinutes))}</em>
           </div>
         ) : null}
