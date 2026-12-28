@@ -58,6 +58,15 @@ Planning presets (one-tap options in the quick-add sheet + table drawer; all bil
 - **Styled confirm sheet** (`askConfirm` + `.confirm-sheet`, `role="alertdialog"`, Escape/backdrop cancels, trash badge) replaces `window.confirm` and gates: delete table, delete section, delete score row, remove member / leave group, delete my data. Opening it dismisses any stale toast so nothing floats over the title.
 - New i18n keys (en + fa): `undo`, `restored`, `deleteTableTitle/Body`, `deleteSectionTitle/Body`, `deleteEntryTitle/Body`, `removeMemberTitle/Body`, `leaveGroupTitle/Body`, `leave`, `remove`.
 
+## UX polish 2: swipe calendar, all-done celebration, progress & countdown
+
+- **Swipe the calendar**: horizontal swipe on the day / week / month panel steps the calendar (swipe left = next, right = previous; only fires for clear horizontal gestures, `touch-action: pan-y` keeps vertical scrolling native). Arrow buttons use the same `stepCalendar(delta)` path, so every step replays the directional slide animation — the wrappers are keyed by date/week/month.
+- **Today progress bar**: a slim clay progress track under the header on today's day view (`todayTodos`, `todayDone`, animated width).
+- **Next-up countdown**: the Next-up card now shows "in 25 min" / «۲۵ دقیقهٔ دیگر» (`inMinutes`) beside the time.
+- **Quick day chips**: "Today / Tomorrow" (`.preset-chip`) in the quick-add sheet next to the quick-time chips.
+- **All-done celebration**: tick the last open task of today → clay modal card with a spark badge and 12-dot CSS confetti (`.celebrate`, `CELEBRATE_DOTS`), success haptic, auto-dismiss after 2.8 s or on tap. Only fires for tasks due today.
+- Extra haptics: preset/time/template chips, quick-sheet type switch, opening the add/edit sheet, settings button, calendar arrows/swipes.
+
 ## Build / verify
 
 ```powershell

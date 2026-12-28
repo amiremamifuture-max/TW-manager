@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type TouchEvent as ReactTouchEvent } from "react";
 import { api } from "./api";
 import { Badge, Button, Card, DonutChart, Drawer, Empty, ErrorBox, Field, IconButton, LineChart, SectionTitle, Spinner } from "./components";
 import {
@@ -24,6 +24,13 @@ const BURST_DOTS: { x: number; y: number; c: string }[] = [
   { x: 0, y: -34, c: "var(--violet)" }, { x: 26, y: -22, c: "var(--butter)" }, { x: -26, y: -22, c: "var(--mint)" },
   { x: 32, y: 2, c: "var(--rose-marker)" }, { x: -32, y: 2, c: "var(--violet-bright)" }, { x: 18, y: 24, c: "var(--butter)" },
   { x: -18, y: 24, c: "var(--mint)" }, { x: 0, y: -44, c: "var(--rose-marker)" },
+];
+// Bigger confetti for the "all done today" moment.
+const CELEBRATE_DOTS: { x: number; y: number; c: string; d: number }[] = [
+  { x: -96, y: -74, c: "var(--violet)", d: 0 }, { x: 92, y: -80, c: "var(--butter)", d: 0.04 }, { x: -118, y: 6, c: "var(--mint)", d: 0.02 },
+  { x: 118, y: -8, c: "var(--rose-marker)", d: 0.06 }, { x: -84, y: 82, c: "var(--butter)", d: 0.08 }, { x: 88, y: 76, c: "var(--violet-bright)", d: 0.03 },
+  { x: -40, y: -112, c: "var(--rose-marker)", d: 0.1 }, { x: 36, y: -114, c: "var(--mint)", d: 0.0 }, { x: 0, y: 108, c: "var(--violet)", d: 0.07 },
+  { x: -132, y: -44, c: "var(--violet-bright)", d: 0.09 }, { x: 134, y: 44, c: "var(--butter)", d: 0.05 }, { x: 60, y: 102, c: "var(--rose-marker)", d: 0.11 },
 ];
 type Tr = (key: string) => string;
 type N = (value: number | string) => string;
@@ -161,6 +168,8 @@ export default function App() {
   const [burst, setBurst] = useState<{ id: number; key: number } | null>(null);
   const [tabDir, setTabDir] = useState<AnimDir>("next");
   const [viewDir, setViewDir] = useState<AnimDir>("next");
+  const [celebrate, setCelebrate] = useState(false);
+  const touchRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [tab, setTab] = useState<Tab>("personal");
   const [showSettings, setShowSettings] = useState(false);
@@ -367,6 +376,32 @@ export default function App() {
     haptic("select");
   }
 
+  /** Step the visible calendar (day / week / month) and slide in from the right direction. */
+  function stepCalendar(delta: number) {
+    setViewDir(delta > 0 ? "next" : "prev");
+    haptic("select");
+    if (personalView === "day") setSelectedDate(addDays(selectedDate, delta));
+    else if (personalView === "week") setWeekAnchor(addDays(weekStart, 7 * delta));
+    else setMonthAnchor(shiftMonth(monthView.year, monthView.month, delta));
+  }
+
+  function onSwipeStart(e: ReactTouchEvent) {
+    const t = e.touches[0];
+    if (t) touchRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+  }
+
+  function onSwipeEnd(e: ReactTouchEvent) {
+    const s = touchRef.current;
+    touchRef.current = null;
+    const t = e.changedTouches[0];
+    if (!s || !t) return;
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    // Horizontal swipe only: far enough sideways, clearly not a vertical scroll, quick enough.
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.8 || Date.now() - s.t > 700) return;
+    stepCalendar(dx < 0 ? 1 : -1); // swipe left = next
+  }
+
   /** Toast with an Undo button: run the restore callback if the user taps it. */
   function offerUndo(text: string, restore: () => Promise<void>) {
     haptic("warn");
@@ -410,6 +445,7 @@ export default function App() {
 
   /* ---------------------------------------------------------------- quick sheet */
   function openNew(type: "todo" | "reminder", dateStr: string, time?: string) {
+    haptic("tap");
     setQuick({
       mode: "new", type, title: "", notes: "", date: dateStr,
       time: time ?? (type === "reminder" ? defaultReminderTime(dateStr) : ""),
@@ -417,6 +453,7 @@ export default function App() {
     });
   }
   function openTodo(todo: Todo) {
+    haptic("tap");
     const d = todo.due_at ? new Date(todo.due_at) : null;
     setQuick({
       mode: "edit", type: "todo", id: todo.id, title: todo.title, notes: todo.notes || "",
@@ -424,6 +461,7 @@ export default function App() {
     });
   }
   function openReminder(r: Reminder) {
+    haptic("tap");
     const d = new Date(r.due_at);
     setQuick({
       mode: "edit", type: "reminder", id: r.id, title: r.text, notes: "",
@@ -441,6 +479,15 @@ export default function App() {
         const key = Date.now();
         setBurst({ id: todo.id, key });
         window.setTimeout(() => setBurst((b) => (b && b.key === key ? null : b)), 700);
+        // Last task of today? Celebrate.
+        if (todo.due_at && isSameDay(new Date(todo.due_at), today)) {
+          const todays = todos.filter((x) => x.due_at && isSameDay(new Date(x.due_at), today));
+          if (todays.length > 0 && todays.every((x) => x.id === todo.id || x.status === "done")) {
+            setCelebrate(true);
+            haptic("success");
+            window.setTimeout(() => setCelebrate(false), 2800);
+          }
+        }
       } else {
         haptic("tap");
       }
@@ -991,6 +1038,10 @@ export default function App() {
   const monthView = monthAnchor ?? monthOf(selectedDate, calendar);
   const weekHeadDays = weekDates(today, weekStartsOn).map((d) => weekdayShort(d, lang));
   const cells = monthCells(monthView.year, monthView.month, calendar, weekStartsOn);
+  const todayTodos = todos.filter((x) => x.due_at && isSameDay(new Date(x.due_at), today));
+  const todayDone = todayTodos.filter((x) => x.status === "done").length;
+  const todayPct = todayTodos.length ? Math.round((todayDone / todayTodos.length) * 100) : 0;
+  const nextInMin = nextItem ? Math.max(1, Math.round((nextItem.at - now.getTime()) / 60000)) : 0;
 
   const personal = (
     <div className="stack" style={{ gap: 0 }}>
@@ -1003,6 +1054,11 @@ export default function App() {
           <Badge tone="teal"><Icon name="check" size={13} />{tr("todos")} {n(doneCount)}/{n(todos.length)}</Badge>
         </div>
       </div>
+      {personalView === "day" && isToday && todayTodos.length > 0 ? (
+        <div className="day-progress" role="progressbar" aria-label={tr("todos")} aria-valuemin={0} aria-valuemax={todayTodos.length} aria-valuenow={todayDone}>
+          <i style={{ width: `${todayPct}%` }} />
+        </div>
+      ) : null}
       <div className="seg seg-wrap" role="tablist" aria-label={tr("personal")}>
         {(["day", "week", "month"] as const).map((v) => (
           <button
@@ -1018,15 +1074,15 @@ export default function App() {
       </div>
 
       {personalView === "day" ? (
-        <div className={`tab-anim slide-${viewDir}`} key="day">
+        <div className={`tab-anim slide-${viewDir} calendar-swipe`} key={`day-${selectedDate.getTime()}`} onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd}>
           <div className="weeknav">
-            <button type="button" className="nb" aria-label={tr("yesterday")} onClick={() => setSelectedDate(addDays(selectedDate, -1))}>
+            <button type="button" className="nb" aria-label={tr("yesterday")} onClick={() => stepCalendar(-1)}>
               <Icon name={prevIcon} size={18} />
             </button>
-            <button type="button" className="pill" onClick={() => setSelectedDate(today)} disabled={isToday}>
+            <button type="button" className="pill" onClick={() => { haptic("tap"); setViewDir(selectedDate.getTime() > today.getTime() ? "prev" : "next"); setSelectedDate(today); }} disabled={isToday}>
               <Icon name="target" size={15} />{tr("today")}
             </button>
-            <button type="button" className="nb" aria-label={tr("tomorrow")} onClick={() => setSelectedDate(addDays(selectedDate, 1))}>
+            <button type="button" className="nb" aria-label={tr("tomorrow")} onClick={() => stepCalendar(1)}>
               <Icon name={nextIcon} size={18} />
             </button>
           </div>
@@ -1047,7 +1103,10 @@ export default function App() {
             >
               <span className="nic"><Icon name={nextItem.kind === "todo" ? "clock" : "bell"} size={19} /></span>
               <span className="tx">
-                <b>{tr("nextUp")} <span className="num nextup-time">{n(minutesToClock(minutesOfDay(new Date(nextItem.at))))}</span></b>
+                <b>
+                  {tr("nextUp")} <span className="num nextup-time">{n(minutesToClock(minutesOfDay(new Date(nextItem.at))))}</span>
+                  <span className="nextup-in">{tr("inMinutes").replace("{m}", n(nextInMin))}</span>
+                </b>
                 <span>{nextItem.title}</span>
               </span>
               <Icon name={nextIcon} size={18} />
@@ -1087,13 +1146,13 @@ export default function App() {
       ) : null}
 
       {personalView === "week" ? (
-        <div className={`tab-anim slide-${viewDir}`} key="week">
+        <div className={`tab-anim slide-${viewDir} calendar-swipe`} key={`week-${weekStart.getTime()}`} onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd}>
           <div className="weeknav">
-            <button type="button" className="nb" aria-label={tr("prevWeek")} onClick={() => setWeekAnchor(addDays(weekStart, -7))}>
+            <button type="button" className="nb" aria-label={tr("prevWeek")} onClick={() => stepCalendar(-1)}>
               <Icon name={prevIcon} size={18} />
             </button>
             <b>{weekRangeLabel(weekStart, lang, calendar, n)}</b>
-            <button type="button" className="nb" aria-label={tr("nextWeek")} onClick={() => setWeekAnchor(addDays(weekStart, 7))}>
+            <button type="button" className="nb" aria-label={tr("nextWeek")} onClick={() => stepCalendar(1)}>
               <Icon name={nextIcon} size={18} />
             </button>
           </div>
@@ -1117,13 +1176,13 @@ export default function App() {
       ) : null}
 
       {personalView === "month" ? (
-        <div className={`tab-anim slide-${viewDir}`} key="month">
+        <div className={`tab-anim slide-${viewDir} calendar-swipe`} key={`month-${monthView.year}-${monthView.month}`} onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd}>
           <div className="monthnav">
-            <button type="button" className="nb" aria-label={tr("prevMonth")} onClick={() => setMonthAnchor(shiftMonth(monthView.year, monthView.month, -1))}>
+            <button type="button" className="nb" aria-label={tr("prevMonth")} onClick={() => stepCalendar(-1)}>
               <Icon name={prevIcon} size={18} />
             </button>
             <b>{monthTitle(monthView.year, monthView.month, lang, calendar, n)}</b>
-            <button type="button" className="nb" aria-label={tr("nextMonth")} onClick={() => setMonthAnchor(shiftMonth(monthView.year, monthView.month, 1))}>
+            <button type="button" className="nb" aria-label={tr("nextMonth")} onClick={() => stepCalendar(1)}>
               <Icon name={nextIcon} size={18} />
             </button>
           </div>
@@ -1255,7 +1314,7 @@ export default function App() {
                       type="button"
                       className="preset-chip"
                       aria-pressed={on}
-                      onClick={() => setTableForm({ ...tableForm, title: tr(tpl.titleKey), table_type: tpl.table_type, period: tpl.period })}
+                      onClick={() => { haptic("tap"); setTableForm({ ...tableForm, title: tr(tpl.titleKey), table_type: tpl.table_type, period: tpl.period }); }}
                     >
                       {tr(tpl.titleKey)}
                     </button>
@@ -1824,10 +1883,10 @@ export default function App() {
         </div>
         {quick.mode === "new" ? (
           <div className="seg" role="tablist" aria-label={tr("addQuick")}>
-            <button type="button" role="tab" aria-selected={quick.type === "todo"} onClick={() => setQuick({ ...quick, type: "todo", time: "" })}>
+            <button type="button" role="tab" aria-selected={quick.type === "todo"} onClick={() => { haptic("select"); setQuick({ ...quick, type: "todo", time: "" }); }}>
               <Icon name="check" size={16} />{tr("quickTodo")}
             </button>
-            <button type="button" role="tab" aria-selected={quick.type === "reminder"} onClick={() => setQuick({ ...quick, type: "reminder", time: quick.time || defaultReminderTime(quick.date) })}>
+            <button type="button" role="tab" aria-selected={quick.type === "reminder"} onClick={() => { haptic("select"); setQuick({ ...quick, type: "reminder", time: quick.time || defaultReminderTime(quick.date) }); }}>
               <Icon name="bell" size={16} />{tr("quickReminder")}
             </button>
           </div>
@@ -1843,7 +1902,7 @@ export default function App() {
                   type="button"
                   className="preset-chip"
                   aria-pressed={quick.title === label}
-                  onClick={() => setQuick({ ...quick, title: label, ...(quick.type === "reminder" && !quick.time ? { time: defaultReminderTime(quick.date) } : null) })}
+                  onClick={() => { haptic("tap"); setQuick({ ...quick, title: label, ...(quick.type === "reminder" && !quick.time ? { time: defaultReminderTime(quick.date) } : null) }); }}
                 >
                   {label}
                 </button>
@@ -1874,6 +1933,25 @@ export default function App() {
             </Field>
           </div>
           <div className="preset-block">
+            <span className="preset-label">{tr("quickDays")}</span>
+            <div className="preset-row">
+              {([{ key: "today", d: today }, { key: "tomorrow", d: addDays(today, 1) }]).map(({ key, d }) => {
+                const val = dateInputValue(d);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className="preset-chip"
+                    aria-pressed={quick.date === val}
+                    onClick={() => { haptic("tap"); setQuick({ ...quick, date: val }); }}
+                  >
+                    <Icon name="calendar" size={14} />{tr(key)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="preset-block">
             <span className="preset-label">{tr("quickTimes")}</span>
             <div className="preset-row">
               {TIME_PRESETS.map((tp) => (
@@ -1882,7 +1960,7 @@ export default function App() {
                   type="button"
                   className="preset-chip time"
                   aria-pressed={quick.time === tp.time}
-                  onClick={() => setQuick({ ...quick, time: tp.time })}
+                  onClick={() => { haptic("tap"); setQuick({ ...quick, time: tp.time }); }}
                 >
                   <Icon name="clock" size={14} />{tr(tp.key)} · {n(tp.time)}
                 </button>
@@ -1976,7 +2054,7 @@ export default function App() {
                 >
                   <Icon name="plus" size={22} stroke={2.4} />
                 </button>
-                <button type="button" className="iconbtn" aria-label={tr("settings")} title={tr("settings")} onClick={() => setShowSettings(true)}>
+                <button type="button" className="iconbtn" aria-label={tr("settings")} title={tr("settings")} onClick={() => { haptic("tap"); setShowSettings(true); }}>
                   <Icon name="gear" size={19} />
                 </button>
               </div>
@@ -2005,6 +2083,20 @@ export default function App() {
           {notice.action ? (
             <button type="button" className="toast-action" onClick={() => { haptic("tap"); void notice.action!.run(); }}>{notice.action.label}</button>
           ) : null}
+        </div>
+      ) : null}
+      {celebrate ? (
+        <div className="celebrate" role="status" aria-live="polite" onClick={() => setCelebrate(false)}>
+          <div className="celebrate-card">
+            <span className="celebrate-ic"><Icon name="spark" size={30} /></span>
+            <b>{tr("allDoneTitle")}</b>
+            <span className="celebrate-sub">{tr("allDoneBody")}</span>
+            <span className="celebrate-burst" aria-hidden="true">
+              {CELEBRATE_DOTS.map((d, i) => (
+                <i key={i} style={{ "--tx": `${d.x}px`, "--ty": `${d.y}px`, background: d.c, animationDelay: `${d.d}s` } as CSSProperties} />
+              ))}
+            </span>
+          </div>
         </div>
       ) : null}
       {confirmSheet}
