@@ -207,3 +207,17 @@ Local production preview (no Telegram): run uvicorn with `DATABASE_URL=sqlite+ai
 **Deployed.** Worker `tw-manager` Version `e5c76c90-cf43-4551-b1ac-d1d6aa5db647`, 738.05 KiB, gzip 325.41 KiB, cron `* * * * *`, no migration. Live `/` serves `index-C4UH9vEX.js` (88,538 B gzip) and `index-towRCsdE.css` (16,324 B gzip). The edge served the previous index.html for roughly 25 seconds after the deploy, during which the old asset hashes 404ed; a retry then returned the new files. Live JS contains `missed-box`, `delay-chip`, "Moved to", `delay1h`; live CSS contains `--missed: #b45309`, `--missed-grad`, `tl-block.missed`, `blk-flag`, `missed-tag`, `.delay-chip`, `missed-in`. `/api/todos` returns 401 anonymously.
 
 **GitHub.** `4cec85f` pushed to `main`. New screenshots in `clay-shots/`: `missed_timeline_light_en.png`, `missed_sheet_light_en.png`, `missed_after_delay_light_en.png`, `missed_timeline_dark_fa.png`, `missed_sheet_dark_fa.png`.
+## 18. Fix: section colours are back
+
+The user's screenshot of the Sections drawer showed six grey swatches under "Color", plus grey dots in the section list. The earlier "make the colour in section colourful" line was about the Sections feature, not the timeline; that was misread into the missed-task amber work, so sections stayed grey.
+
+- `SECTION_COLORS` in `App.tsx` is a six-hue clay palette again: violet `#6c5ce7`, amber `#e39a20`, pink `#e8556f`, blue `#3d8bfd`, teal `#17a595`, orange `#ef7f3f`.
+- Each row in the Sections drawer renders its saved `color` as a 12px `.section-dot` (soft shadow and inner highlight), falling back to amber. Existing sections keep the hex values already saved in D1, so old sections show their colours again without a migration.
+- The swatch picker keeps the clay inset/raised style; the selected swatch ring uses ink/surface tokens so it reads on light and dark.
+- This is the only place the user picks a hue besides the team importance tags. The rest of the UI keeps the grey plus violet accent scheme.
+
+**Verified.** `tsc` clean, `vitest` 5/5, `pytest` 31 passed. New E2E `twm_section_colors_e2e.py` (headless Chrome, 390x844): ALL PASS. Light English: swatches compute to `rgb(108, 92, 231)`, `rgb(227, 154, 32)`, `rgb(232, 85, 111)`, `rgb(61, 139, 253)`, `rgb(23, 165, 149)`, `rgb(239, 127, 63)` (six distinct hues, all chromatic). Picking the pink swatch and adding "Design" stored `#e8556f` on the server and rendered a 12px pink dot; the older sections kept teal, amber and coral dots. Dark Persian: swatches stay vivid and the saved pink dot persists. No page errors. Vision review of both screenshots confirmed vivid swatches, a clear selection ring and coloured dots, no clipping.
+
+**Deployed.** Worker `tw-manager` Version `cce82b72-6d2b-4610-82b7-56a55e388bb4`, 738.05 KiB upload (gzip 325.4 KiB), cron unchanged, no migration. Live `/` serves `index-hDxqqprb.js` (88,547 B gzip) and `index-DlsCnCGl.css` (16,374 B gzip). The live JS contains the palette hexes `#e8556f`, `#e39a20`, `#17a595` and `section-dot`; the live CSS contains `.section-dot`. The edge served the new index on the first retry.
+
+**GitHub.** `00e3975` pushed to `main`. New screenshots in `clay-shots/`: `section_colors_light_en.png`, `section_colors_dark_fa.png`.
