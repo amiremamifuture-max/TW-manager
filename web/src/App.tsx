@@ -65,7 +65,8 @@ type TeamItemSheet = {
 
 const PRESET_STARS = [50, 100, 250, 500];
 // Monochrome palette for sections / avatars (all dark enough for white labels; colour lives only in the importance tag).
-const SECTION_COLORS = ["#181818", "#262626", "#3c3c3c", "#525252", "#707070", "#2e2e2e"];
+// Sections keep real colours (the one place the user picks a hue besides the importance tags).
+const SECTION_COLORS = ["#6c5ce7", "#e39a20", "#e8556f", "#3d8bfd", "#17a595", "#ef7f3f"];
 const AVATAR_COLORS = ["#262626", "#3c3c3c", "#181818", "#525252", "#707070", "#2e2e2e"];
 const THEME_SWATCH: Record<"light" | "dark", { bg: string; ink: string }> = {
   light: { bg: "#e4e4e4", ink: "#181818" },
@@ -1469,7 +1470,7 @@ export default function App() {
             {sections.map((s) => (
               <div key={s.id} className="ledger-row">
                 <div className="lr-main">
-                  <div className="lr-title"><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 99, background: "var(--muted)", marginInlineEnd: 8 }} />{s.name}</div>
+                  <div className="lr-title"><span className="section-dot" style={{ background: s.color || "#e39a20" }} />{s.name}</div>
                 </div>
                 <div className="lr-side"><IconButton icon="trash" tone="danger" className="sm" label={`${tr("delete")} ${s.name}`} onClick={() => void deleteSection(s.id)} /></div>
               </div>

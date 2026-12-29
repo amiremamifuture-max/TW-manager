@@ -1007,6 +1007,11 @@ html[data-theme="dark"] .table-row.on, html.dark .table-row.on { box-shadow: ins
 
 /* Swatches */
 .swatches { display: flex; flex-wrap: wrap; gap: 9px; padding: 4px 2px; }
+/* Section colour dot (Sections drawer): the user-picked hue, not a grey placeholder. */
+.section-dot {
+  display: inline-block; width: 12px; height: 12px; border-radius: 99px; margin-inline-end: 8px; vertical-align: baseline;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22), inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.42);
+}
 .swatch {
   width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer; padding: 0;
   box-shadow: inset 3px 3px 6px rgba(255, 255, 255, 0.45), inset -3px -3px 6px rgba(0, 0, 0, 0.22), 4px 5px 10px rgba(64, 64, 64, 0.25);
