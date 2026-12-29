@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type TouchEvent as ReactTouchEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type TouchEvent as ReactTouchEvent } from "react";
 import { api } from "./api";
-import { AppSkeleton, Badge, Button, Card, DonutChart, Drawer, Empty, ErrorBox, Field, IconButton, LineChart, SectionTitle } from "./components";
+import { AppSkeleton, Badge, Button, Card, DonutChart, Drawer, Empty, ErrorBox, Field, IconButton, LineChart, RevealText, SectionTitle } from "./components";
+import { HeroDeck } from "./heroDeckView";
+import type { HeroCard } from "./heroDeck";
 import {
   addDays, dayLabel, dayNumber, isSameDay, minutesOfDay, minutesToClock, monthCells, monthOf, monthTitle,
   relativeDayLabel, shiftMonth, startOfDay, startOfWeek, weekDates, weekRangeLabel, weekStartsOnFor, weekdayLong, weekdayShort,
@@ -229,6 +231,17 @@ export default function App() {
   const pctSign = lang === "fa" ? "٪" : "%";
   const weekStartsOn = weekStartsOnFor(lang);
   const today = startOfDay(now);
+  // The works, as cards for the WebGL hero deck on the welcome screen.
+  const heroCards = useMemo<HeroCard[]>(() => [
+    { title: t(lang, "heroToday"), hint: t(lang, "heroHintToday"), kind: "today" },
+    { title: t(lang, "heroWeek"), hint: t(lang, "heroHintWeek"), kind: "week" },
+    { title: t(lang, "heroTeam"), hint: t(lang, "heroHintTeam"), kind: "team" },
+    { title: t(lang, "heroReminders"), hint: t(lang, "heroHintReminders"), kind: "reminders" },
+    { title: t(lang, "heroTables"), hint: t(lang, "heroHintTables"), kind: "tables" },
+    { title: t(lang, "heroFocus"), hint: t(lang, "heroHintFocus"), kind: "focus" },
+  ], [lang]);
+  const [heroIdx, setHeroIdx] = useState(0);
+  const onHeroCard = useCallback((i: number) => setHeroIdx(i), []);
 
   useEffect(() => { document.documentElement.lang = lang; document.documentElement.dir = rtl ? "rtl" : "ltr"; }, [lang, rtl]);
   useEffect(() => { applyTelegramTheme(settingsDraft.theme); }, [settingsDraft.theme]);
@@ -942,14 +955,23 @@ export default function App() {
   /* ---------------------------------------------------------------- onboarding & settings */
   const onboardingScreen = (
     <div className="welcome">
-      <div className="welcome-art" aria-hidden="true">
-        <span className="sun" />
-        <span className="ridge two" />
-        <span className="ridge" />
-        <span className="marks"><i /><i /><i /></span>
+      <div className="hero">
+        <div className="hero-deck-wrap">
+          <span className="hero-kicker">{tr("heroKicker")}</span>
+          <HeroDeck cards={heroCards} theme={settingsDraft.theme} rtl={rtl} label={tr("heroDeckLabel")} onIndex={onHeroCard} />
+        </div>
+        <div className="hero-meta">
+          <div className="hero-caption" key={heroIdx}>
+            <b>{heroCards[heroIdx]?.title}</b>
+            <span>{heroCards[heroIdx]?.hint}</span>
+          </div>
+          <div className="hero-pips" aria-hidden="true">
+            {heroCards.map((_, i) => <i key={i} className={i === heroIdx ? "on" : ""} />)}
+          </div>
+        </div>
       </div>
-      <div>
-        <h1>{tr("welcomeTitle")}</h1>
+      <div className="hero-copy">
+        <h1><RevealText text={tr("welcomeTitle")} delay={120} /></h1>
         <p style={{ marginTop: 6 }}>{tr("welcomeBody")}</p>
       </div>
       <Field label={tr("language")}>
@@ -1036,6 +1058,9 @@ export default function App() {
             </label>
           </div>
           <div className="row"><Badge tone="muted">{rtl ? tr("rtl") : "LTR"}</Badge><span className="sheet-note">{tr("dataAndPrivacy")}: {tr("support")}</span></div>
+          <Button variant="ghost" block onClick={() => { haptic("tap"); setShowSettings(false); setOnboarding(true); }}>
+            <Icon name="spark" size={17} />{tr("replayWelcome")}
+          </Button>
         </div>
         <div className="sheet-actions">
           <Button block onClick={() => void saveSettings()} disabled={busy === "settings"}>
@@ -1086,7 +1111,7 @@ export default function App() {
     <div className="stack" style={{ gap: 0 }}>
       <div className="view-head">
         <div>
-          <h1 className="view-title">{personalTitle}</h1>
+          <h1 className="view-title"><RevealText key={personalTitle} text={personalTitle} /></h1>
           <p className="view-sub">{dayLabel(selectedDate, lang, calendar, n)}</p>
         </div>
         <div className="view-head-side">
@@ -1323,7 +1348,7 @@ export default function App() {
               ))}
             </div>
             <div className="section-gap">
-              <div className="sec-head"><h2 style={{ fontSize: 14 }}>{tr("addRow")}</h2></div>
+              <div className="sec-head"><h2 style={{ fontSize: "var(--fs-md)" }}>{tr("addRow")}</h2></div>
               <div className="form-grid two">
                 <Field label={tr("name")}><input value={entryForm.name} onChange={(e) => setEntryForm({ ...entryForm, name: e.target.value })} /></Field>
                 <Field label={tr("description")}><input value={entryForm.description} onChange={(e) => setEntryForm({ ...entryForm, description: e.target.value })} /></Field>
@@ -1337,7 +1362,7 @@ export default function App() {
             <div className="section-gap">
               <Drawer title={tr("rulesAndPeriod")} icon="gear" meta={tableResult?.period?.label || undefined}>
                 <Field label={tr("rules")} hint={tr("rulesJsonHint")}>
-                  <textarea rows={6} value={rulesText} onChange={(e) => setRulesText(e.target.value)} spellCheck={false} dir="ltr" style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12.5 }} />
+                  <textarea rows={6} value={rulesText} onChange={(e) => setRulesText(e.target.value)} spellCheck={false} dir="ltr" style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: "var(--fs-sm)" }} />
                 </Field>
                 <Field label={tr("period")}><input value={resultPeriod} onChange={(e) => setResultPeriod(e.target.value)} placeholder={tr("periodPlaceholder")} /></Field>
                 <div className="btn-row">
@@ -1470,7 +1495,7 @@ export default function App() {
     <div className="stack" style={{ gap: 14 }}>
       <div className="view-head">
         <div>
-          <h1 className="view-title">{tr("tabTeam")}</h1>
+          <h1 className="view-title"><RevealText text={tr("tabTeam")} /></h1>
           <p className="view-sub">{selectedGroup ? selectedGroup.name : tr("teamSub")}</p>
         </div>
         {selectedGroup ? (
@@ -1572,14 +1597,14 @@ export default function App() {
                       <b>{teamDayAll.length > 0 && teamFilter !== "all" ? tr("noItemsForMember") : tr("noTeamItemsDay")}</b>
                       <span>{teamDayAll.length > 0 && teamFilter !== "all" ? tr("noItemsForMemberHint") : tr("noTeamItemsDayHint")}</span>
                     </div>
-                  ) : teamDayItems.map((it) => {
+                  ) : teamDayItems.map((it, idx) => {
                     const who = it.first_name || `${tr("member")} ${n(it.user_id)}`;
                     return (
                       <button
                         key={it.id}
                         type="button"
                         className={`team-item imp-${Math.max(1, Math.min(5, Number(it.importance) || 3))}`}
-                        style={{ "--imp": impColor(it.importance) } as CSSProperties}
+                        style={{ "--imp": impColor(it.importance), animationDelay: `${Math.min(8, idx) * 45}ms` } as CSSProperties}
                         onClick={() => { if (it.can_edit) openEditTeamItem(it); else { haptic("tap"); setNotice({ kind: "ok", text: `${who} · ${tr("onlyOwnItems")}` }); } }}
                       >
                         <span className="team-time num">{n(minutesToClock(minutesOfDay(new Date(it.due_at))))}</span>
@@ -1751,7 +1776,7 @@ export default function App() {
     <div className="stack" style={{ gap: 14 }}>
       <div className="view-head">
         <div>
-          <h1 className="view-title">{tr("tabReminders")}</h1>
+          <h1 className="view-title"><RevealText text={tr("tabReminders")} /></h1>
           <p className="view-sub">{tr("remindersSub")}</p>
         </div>
         <div className="view-head-side">
@@ -1798,7 +1823,7 @@ export default function App() {
                       <Badge tone={r.status === "done" ? "muted" : r.status === "failed" ? "coral" : "gold"}>{tr(STATUS_KEY[r.status] || r.status)}</Badge>
                       <Badge tone="muted">{r.recurrence === "once" ? tr("oneTime") : tr(RECURRENCE_KEY[r.recurrence] || r.recurrence)}</Badge>
                       {r.group_id ? <Badge tone="coral"><Icon name="users" size={12} />{tr("teamReminder")}</Badge> : null}
-                      <span className="num" style={{ fontSize: 11 }}>{r.timezone}</span>
+                      <span className="num" style={{ fontSize: "var(--fs-xs)" }}>{r.timezone}</span>
                     </span>
                   </button>
                   <div className="rem-actions">
@@ -1823,7 +1848,7 @@ export default function App() {
     <div className="stack" style={{ gap: 14 }}>
       <div className="view-head">
         <div>
-          <h1 className="view-title">{tr("support")}</h1>
+          <h1 className="view-title"><RevealText text={tr("support")} /></h1>
           <p className="view-sub">{tr("supportTitle")}</p>
         </div>
       </div>
@@ -1877,7 +1902,7 @@ export default function App() {
         </div>
         <div className="hr" style={{ margin: "14px 0" }} />
         <div className="sec-head" style={{ marginBottom: 4 }}>
-          <h2 style={{ fontSize: 15, color: "var(--rose-ink)" }}>{tr("dangerTitle")}</h2>
+          <h2 style={{ fontSize: "var(--fs-md)", color: "var(--rose-ink)" }}>{tr("dangerTitle")}</h2>
         </div>
         <p className="sheet-note">{tr("dangerBody")}</p>
         <div style={{ marginTop: 10 }}>

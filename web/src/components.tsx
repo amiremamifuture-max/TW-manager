@@ -7,6 +7,35 @@ export function Card(props: { children: ReactNode; className?: string; tint?: "t
   return <div className={`card ${props.tint ? `tint-${props.tint}` : ""} ${props.className || ""}`}>{props.children}</div>;
 }
 
+/**
+ * Staggered reveal, one item at a time.
+ * Latin text animates letter by letter; Persian/Arabic text animates word by word because
+ * splitting cursive letters into separate boxes breaks their joining.
+ */
+export function RevealText(props: { text: string; delay?: number; step?: number; className?: string }) {
+  const { text, delay = 0, step = 26, className } = props;
+  const cursive = /[\u0600-\u06FF]/.test(text);
+  const parts = cursive ? text.split(/(\s+)/).filter((s) => s.length > 0) : Array.from(text);
+  return (
+    <span className={`rv-text ${className || ""}`} aria-label={text}>
+      {parts.map((part, i) =>
+        /^\s+$/.test(part) ? (
+          <span key={i} className="rv-space" aria-hidden="true"> </span>
+        ) : (
+          <span
+            key={i}
+            className={`rv-unit ${cursive ? "rv-word" : "rv-char"}`}
+            aria-hidden="true"
+            style={{ animationDelay: `${delay + i * (cursive ? step * 2.2 : step)}ms` }}
+          >
+            {part}
+          </span>
+        ),
+      )}
+    </span>
+  );
+}
+
 export function SectionTitle(props: { title: string; action?: ReactNode; hint?: string }) {
   return (
     <div className="sec-head">
@@ -173,7 +202,7 @@ export function ErrorBox(props: { message: string; retryLabel: string; onRetry: 
   return (
     <div className="card error-box">
       <Icon name="flag" size={30} />
-      <div style={{ fontSize: 14, fontWeight: 700 }}>{props.message}</div>
+      <div style={{ fontSize: "var(--fs-sm)", fontWeight: 700 }}>{props.message}</div>
       <Button variant="primary" onClick={props.onRetry}>{props.retryLabel}</Button>
     </div>
   );

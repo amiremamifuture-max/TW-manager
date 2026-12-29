@@ -20,7 +20,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
         <div className="app">
           <div className="app-col" style={{ paddingTop: 90 }}>
             <div className="card error-box" role="alert">
-              <div style={{ fontSize: 14, fontWeight: 700 }}>خطایی رخ داد · Something went wrong</div>
+              <div style={{ fontSize: "var(--fs-sm)", fontWeight: 700 }}>خطایی رخ داد · Something went wrong</div>
               <p className="sheet-note">برنامه را دوباره باز کنید. · Reopen the app or reload this page.</p>
               <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
                 تلاش دوباره · Reload
