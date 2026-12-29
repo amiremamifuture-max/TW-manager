@@ -148,3 +148,39 @@ Local production preview (no Telegram): run uvicorn with `DATABASE_URL=sqlite+ai
 - Note: the direct network path to `api.cloudflare.com` was resetting large uploads today (`write ECONNRESET`, ~5 KB/s); deploying through the local proxy `http://127.0.0.1:10808` worked (upload 7.6 s). A live authenticated probe signed with the repo `.env` bot token got `Invalid Telegram signature` — that local token is not the Worker's `BOT_TOKEN` secret, so live member-scoped calls were verified at worker level instead; the live edge response for `items` is 401 (anonymous).
 
 **GitHub**: `76c7b7a` "Redesign team plan: shared timed items with 5-colour importance tags, monochrome theme, thicker flowing progress bar" pushed (`main` = origin). New screenshots in `clay-shots/`: `team_today_mono_en.png`, `team_plan_light_en.png`, `team_sheet_light_en.png`, `team_empty_light_en.png`, `team_plan_dark_en.png`, `team_plan_dark_fa.png`, `team_plan_light_fa.png`, `progress_bar_light_fa.png`, `progress_bar_dark_fa.png`. `outputs/logo.svg` + `logo-512/192/64.png` re-rendered monochrome.
+## 16. Type scale, one accent, WebGL welcome deck, staggered reveal, micro-interactions (eleventh deploy)
+
+**Type scale (4 sizes).** `--fs-xs: 12px`, `--fs-sm: 14px`, `--fs-md: 18px`, `--fs-xl: 30px`. Every literal `font-size` in `index.css` (120+ rules, 23 distinct sizes before) and the 5 inline `fontSize` values in TSX now point at one of the four tokens. Measured in headless Chrome, the set of computed font sizes on Today, Team, Reminders, Support and open sheets is exactly `12px, 14px, 18px, 30px`. Section titles moved up to the 18px step, view titles to 30px with tighter tracking.
+
+**One accent colour for both themes.** `--accent #5b4be0` (light) and `#b3a6ff` (dark), with deep/ink/gradient/wash/soft/bar-fill companions. It rides on the existing `--violet*` slots, so primary buttons, the round add button, the dock pill and active tab, selected segments, pills and tiles, chips, focus rings, switches, timeline task blocks and the progress bar fill all share the same violet. The five importance tag colours stay as data colours. Everything else is still grey.
+
+**Visual hierarchy.** Display 30px/900 for the view title, 18px/900 for section and sheet titles, 14px body, 12px muted meta and hints. Each level now differs in size, weight and colour, not just weight.
+
+**WebGL hero: a deck of the works** (`web/src/heroDeck.ts`, no dependencies, ~600 lines).
+- Six cards (Today, Week, Team plan, Reminders, Score tables, Focus) are drawn on 480x640 2D canvases as real mini renders of the product, including the 5 importance colours on the Team card and the accent on the active day, then uploaded as WebGL textures.
+- Rendering is one shader program on a single dynamic vertex buffer: CPU-projected textured quads with perspective, a soft shadow quad, painter-sorted cards, a per-vertex shade and a highlight band that follows the pointer. Rounded corners come from the texture alpha, blended premultiplied.
+- The deck rests as a fanned stack (front card upright, cards behind peeking out). Every 3.2s the front card is dealt sideways and returns at the back, so the deck cycles through all six works. Dragging tilts the stack; a sideways flick or a click (in reduced-motion mode) deals the next card.
+- Onboarding shows the stage (kicker, canvas), a live caption and six pips fed by an `onCard` callback, then the revealed headline, language/theme tiles and Start. Settings has a new "Replay the welcome tour" button so existing users can see it.
+- Fallbacks: 2D canvas fan when WebGL is unavailable; a single still frame under `prefers-reduced-motion`; animation pauses when the canvas is off-screen or the tab is hidden; DPR capped at 2; fonts redraw once `document.fonts.ready` resolves.
+- Two defects found by screenshot review and fixed: the card textures were vertically flipped (canvas top row maps to v=0), and the deal path clipped the top edge. The card now leaves sideways and the dark palette was lifted so cards separate from the black stage.
+
+**Staggered reveal, item by item** (`RevealText` in `components.tsx`). Latin text animates letter by letter (26ms apart, 120ms lead on the hero). Persian animates word by word, because splitting cursive letters into separate boxes breaks their joining; measured on "برنامه‌ریزی کارها": 235px intact vs 285px split. Used on the hero headline and the four view titles. Each item rises, unblurs and fades in; reduced motion turns it off.
+
+**Micro-interactions.**
+- Buttons lift 1px on hover, squish on press, and the primary button gets a light sweep across it.
+- Pills, tiles, swatches and the round add button squish on press; selected pills pop in.
+- The dock icon hops when its tab becomes active; the sliding dock pill already glides.
+- Switches stretch their knob while pressed; checkbox rows squish.
+- Field labels tint to the accent while their input has focus; the focus ring grows in from nothing.
+- Sheet form fields slide up in sequence; team plan rows stagger in at 45ms intervals.
+- All of it is switched off under `prefers-reduced-motion`.
+
+**Verified.**
+- `tsc --noEmit` clean. `vitest`: 5/5. `pytest`: 30 passed.
+- New headless-Chrome E2E (`twm_design_e2e.py`, 390x844, en + fa, light + dark): ALL PASS. Deck runs on WebGL with 6 cards, frame counter climbs 10 -> 38 in one second, auto deal moves the front 1 -> 2, a 170px drag deals 2 -> 3, the caption and active pip follow the front card. English headline has one span per letter with delays 0.12s to 0.666s; Persian headline has word spans only and the text is intact. Dark tile switches `--accent` to `#b3a6ff` and remounts the deck; light shows `#5b4be0`. Primary CTA, dock pill, FAB, selected segment and progress fill all compute to the accent gradient. Font sizes on every tab and sheet stay inside the four tokens. Focused label colour is `rgb(70, 54, 201)`. Reduced motion freezes the deck at 2 frames and removes the reveal animation. Zero runtime errors, no horizontal overflow.
+- Team plan E2E re-run: ALL PASS. Its colour scans now allow the single accent hue; Today and Team report zero other non-grey colours.
+- Screenshot review via vision model confirmed upright, unclipped cards in light, dark and Persian, clear dark-mode separation and a tidy accent hierarchy. Two minor notes remain: the member filter is a horizontal scroller so edge chips peek in, and the quick sheet's date/time pair is tight by design.
+
+**Deployed.** Worker `tw-manager` Version `74f1a863-e2f2-4a40-a51c-e9278e42545f`, 730.80 KiB, gzip 323.85 KiB, cron `* * * * *`, no DB migration this round. Live `/` serves `index-iK6OK5bR.js` (87,446 B gzip) and `index-SgOZRYpA.css` (15,799 B gzip). The live JS contains `hero-deck`, `deckMode`, `hero-kicker`, `rv-char` and "Replay the welcome tour"; the live CSS contains `--accent: #5b4be0`, `--fs-xl: 30px`, `dock-hop`, `rv-in` and `var(--bar-fill)`. Upload again went through the local proxy because direct uploads to Cloudflare were being reset.
+
+**GitHub.** `87c0479` "Add 4-step type scale, single violet accent, WebGL card-deck welcome hero, letter reveal and micro-interactions" pushed to `main`. New screenshots in `clay-shots/`: `hero_light_en.png`, `hero_dark_en.png`, `hero_light_fa.png`, `today_accent_light_fa.png`, `team_accent_light_fa.png`, `quick_sheet_light_fa.png` (plus refreshed team plan and progress bar shots).
