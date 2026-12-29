@@ -1,6 +1,7 @@
 ﻿import { getInitData } from "./telegram";
 import type {
   Group,
+  GroupItem,
   GroupMember,
   LeaderboardRow,
   Me,
@@ -130,6 +131,11 @@ export const api = {
   groupEntries: (id: number, tableId: number, period?: string) => request<{ period: TablePeriod; entries: TableEntry[] }>(`/api/groups/${id}/entries${qs({ table_id: tableId, period })}`),
   createGroupEntry: (id: number, tableId: number, body: Pick<TableEntry, "name" | "weight" | "score"> & Partial<TableEntry>) => request<TableEntry>(`/api/groups/${id}/entries${qs({ table_id: tableId })}`, { method: "POST", body: JSON.stringify(body) }),
   leaderboard: (id: number, tableId: number, period?: string) => request<{ period: TablePeriod; leaderboard: LeaderboardRow[] }>(`/api/groups/${id}/leaderboard${qs({ table_id: tableId, period })}`),
+
+  groupItems: (id: number) => request<GroupItem[]>(`/api/groups/${id}/items`),
+  createGroupItem: (id: number, body: Pick<GroupItem, "title" | "due_at" | "importance"> & Partial<GroupItem>) => request<GroupItem>(`/api/groups/${id}/items`, { method: "POST", body: JSON.stringify(body) }),
+  patchGroupItem: (groupId: number, itemId: number, body: Partial<Pick<GroupItem, "title" | "due_at" | "importance" | "notes">>) => request<GroupItem>(`/api/groups/${groupId}/items/${itemId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteGroupItem: (groupId: number, itemId: number) => request<{ deleted: boolean }>(`/api/groups/${groupId}/items/${itemId}`, { method: "DELETE" }),
 
   reminders: () => request<Reminder[]>("/api/reminders"),
   createReminder: (body: Pick<Reminder, "text" | "due_at"> & Partial<Reminder>) => request<Reminder>("/api/reminders", { method: "POST", body: JSON.stringify(body) }),

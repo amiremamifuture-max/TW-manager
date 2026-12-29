@@ -76,6 +76,20 @@ class GroupIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class GroupItemIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    notes: str = Field(default="", max_length=1000)
+    due_at: datetime
+    importance: int = Field(default=3, ge=1, le=5)
+
+
+class GroupItemPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=1000)
+    due_at: datetime | None = None
+    importance: int | None = Field(default=None, ge=1, le=5)
+
+
 class InviteIn(BaseModel):
     expires_in_hours: int | None = Field(default=None, ge=1, le=24 * 30)
     max_uses: int | None = Field(default=None, ge=1, le=1000)

@@ -86,6 +86,18 @@ function optInt(v: unknown, field: string, def: number, min = -100000, max = 100
   return n;
 }
 
+/** Importance 1..5 (team plan colour tag). */
+function importanceOf(v: unknown, def?: number): number {
+  if (v === undefined || v === null) {
+    if (def !== undefined) return def;
+    bad(422, "importance: Field required");
+  }
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) bad(422, "importance: Input should be a valid integer");
+  if (n < 1 || n > 5) bad(422, "importance: Input should be between 1 and 5");
+  return n;
+}
+
 function optBool(v: unknown, field: string, def: boolean): boolean {
   if (v === undefined || v === null) return def;
   if (typeof v !== "boolean") bad(422, `${field}: Input should be a valid boolean`);
@@ -1320,6 +1332,54 @@ async function handleApi(ctx: ApiCtx): Promise<Response> {
     }
     out.sort((a, b) => Number(b.percent) - Number(a.percent));
     return json({ period: { id: found.row.id, label: found.row.label }, leaderboard: out });
+  }
+
+  /* ---- team plan items (shared timed items, 1..5 importance) ---- */
+  if ((m = /^\/api\/groups\/(\d+)\/items$/.exec(p))) {
+    const groupId = Number(m[1]);
+    const role = await requireGroupMember(env, groupId, tg.id);
+    const leader = role === "owner" || role === "co_leader";
+    if (method === "GET") {
+      const rows = await dbAll<Dict>(env, "SELECT gi.*, u.first_name FROM group_items gi JOIN users u ON u.id = gi.user_id WHERE gi.group_id = ? ORDER BY gi.due_at, gi.id", groupId);
+      return json(rows.map((r) => ({
+        id: r.id, group_id: r.group_id, user_id: r.user_id, first_name: r.first_name || "",
+        title: r.title, notes: r.notes || "", due_at: normInstant(r.due_at), importance: Number(r.importance) || 3,
+        can_edit: r.user_id === tg.id || leader,
+      })));
+    }
+    if (method === "POST") {
+      const b = await ctx.body();
+      const title = needString(b.title, "title", 1, 200);
+      const dueAt = toInstant(b.due_at, "due_at");
+      const imp = importanceOf(b.importance, 3);
+      const notes = optString(b.notes, "notes", "", 1000);
+      const res = await dbRun(env, "INSERT INTO group_items (group_id, user_id, title, notes, due_at, importance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", groupId, tg.id, title, notes, dueAt, imp, nowIso());
+      const u = await dbFirst<Dict>(env, "SELECT first_name FROM users WHERE id = ?", tg.id);
+      return json({ id: Number(res.meta.last_row_id), group_id: groupId, user_id: tg.id, first_name: (u && u.first_name) || "", title, notes, due_at: dueAt, importance: imp, can_edit: true });
+    }
+  }
+  if ((m = /^\/api\/groups\/(\d+)\/items\/(\d+)$/.exec(p)) && (method === "PATCH" || method === "DELETE")) {
+    const groupId = Number(m[1]);
+    const itemId = Number(m[2]);
+    const role = await requireGroupMember(env, groupId, tg.id);
+    const item = await dbFirst<Dict>(env, "SELECT * FROM group_items WHERE id = ? AND group_id = ?", itemId, groupId);
+    if (!item) bad(404, "Item not found");
+    const canEdit = item!.user_id === tg.id || role === "owner" || role === "co_leader";
+    if (!canEdit) bad(403, "You can only change your own items");
+    if (method === "PATCH") {
+      const b = await ctx.body();
+      const sets: string[] = [];
+      const args: unknown[] = [];
+      if (b.title !== undefined && b.title !== null) { sets.push("title = ?"); args.push(needString(b.title, "title", 1, 200)); }
+      if (b.due_at !== undefined && b.due_at !== null) { sets.push("due_at = ?"); args.push(toInstant(b.due_at, "due_at")); }
+      if (b.importance !== undefined && b.importance !== null) { sets.push("importance = ?"); args.push(importanceOf(b.importance)); }
+      if (b.notes !== undefined && b.notes !== null) { sets.push("notes = ?"); args.push(optString(b.notes, "notes", "", 1000)); }
+      if (sets.length) await dbRun(env, `UPDATE group_items SET ${sets.join(", ")} WHERE id = ?`, ...args, itemId);
+      const r2 = (await dbFirst<Dict>(env, "SELECT gi.*, u.first_name FROM group_items gi JOIN users u ON u.id = gi.user_id WHERE gi.id = ?", itemId)) as Dict;
+      return json({ id: r2.id, group_id: r2.group_id, user_id: r2.user_id, first_name: r2.first_name || "", title: r2.title, notes: r2.notes || "", due_at: normInstant(r2.due_at), importance: Number(r2.importance) || 3, can_edit: true });
+    }
+    await dbRun(env, "DELETE FROM group_items WHERE id = ?", itemId);
+    return json({ deleted: true });
   }
 
   /* ---- reminders ---- */

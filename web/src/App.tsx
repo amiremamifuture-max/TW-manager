@@ -9,7 +9,8 @@ import {
 import { defaultSettings, formatNumber, isRtl, t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { applyTelegramTheme, getInitData, haptic, openBotLink } from "./telegram";
-import type { Group, GroupMember, Lang, LeaderboardRow, Me, Reminder, Section, Settings, Tab, Table, TableEntry, TableResult, TableRule, Todo } from "./types";
+import { impColor, impKey, IMP_COLORS } from "./importance";
+import type { Group, GroupItem, GroupMember, Lang, Me, Reminder, Section, Settings, Tab, Table, TableEntry, TableResult, TableRule, Todo } from "./types";
 import { DayTimeline, MonthPlanner, TeamWeekStrip, WeekPlanner } from "./views";
 
 type Notice = { kind: "ok" | "err"; text: string; action?: { label: string; run: () => void | Promise<void> } } | null;
@@ -48,13 +49,23 @@ type QuickState = {
   status?: Reminder["status"];
 };
 
+type TeamItemSheet = {
+  mode: "new" | "edit";
+  id?: number;
+  title: string;
+  notes: string;
+  date: string; // YYYY-MM-DD, local
+  time: string; // HH:MM, local
+  importance: number; // 1..5 (colour tag)
+};
+
 const PRESET_STARS = [50, 100, 250, 500];
-// Clay candy palette for sections / avatars (kept dark enough for white labels).
-const SECTION_COLORS = ["#6c5ce7", "#f2a93b", "#f25f7a", "#3d8bfd", "#1fae9b", "#f2884b"];
-const AVATAR_COLORS = ["#6c5ce7", "#2f6fd6", "#9c6208", "#d13a5a", "#128273", "#b85722"];
+// Monochrome palette for sections / avatars (all dark enough for white labels; colour lives only in the importance tag).
+const SECTION_COLORS = ["#181818", "#262626", "#3c3c3c", "#525252", "#707070", "#2e2e2e"];
+const AVATAR_COLORS = ["#262626", "#3c3c3c", "#181818", "#525252", "#707070", "#2e2e2e"];
 const THEME_SWATCH: Record<"light" | "dark", { bg: string; ink: string }> = {
-  light: { bg: "#eef1ff", ink: "#6c5ce7" },
-  dark: { bg: "#171532", ink: "#a79bff" },
+  light: { bg: "#e4e4e4", ink: "#181818" },
+  dark: { bg: "#262626", ink: "#fafafa" },
 };
 const TABLE_TYPES = ["tasks", "goals", "habits", "swot", "custom"] as const;
 const PERIODS = ["daily", "weekly", "monthly"] as const;
@@ -115,17 +126,6 @@ function localIso(date: string, time: string): string | null {
   const [hh, mm] = time.split(":").map(Number);
   if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return null;
   return new Date(y, m - 1, d, hh, mm, 0, 0).toISOString();
-}
-function toLocalInput(v?: string | null) {
-  if (!v) return "";
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return v.slice(0, 16);
-  return `${dateInputValue(d)}T${timeInputValue(d)}`;
-}
-function fromLocalInput(v: string) {
-  if (!v) return undefined;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 }
 function parseJson(text: string): unknown {
   if (!text.trim()) return undefined;
@@ -192,12 +192,10 @@ export default function App() {
   const [resultPeriod, setResultPeriod] = useState("");
 
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
-  const [groupTables, setGroupTables] = useState<Table[]>([]);
-  const [selectedGroupTableId, setSelectedGroupTableId] = useState<number | null>(null);
   const [members, setMembers] = useState<GroupMember[]>([]);
-  const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
-  const [groupEntries, setGroupEntries] = useState<TableEntry[]>([]);
-  const [groupPeriodLabel, setGroupPeriodLabel] = useState("");
+  const [groupItems, setGroupItems] = useState<GroupItem[]>([]);
+  const [teamFilter, setTeamFilter] = useState<number | "all">("all");
+  const [teamItemSheet, setTeamItemSheet] = useState<TeamItemSheet | null>(null);
 
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -217,9 +215,6 @@ export default function App() {
   const [groupForm, setGroupForm] = useState({ name: "" });
   const [joinToken, setJoinToken] = useState("");
   const [inviteLink, setInviteLink] = useState("");
-  const [groupTableForm, setGroupTableForm] = useState({ title: "", table_type: "custom" as Table["table_type"], period: "weekly" as Table["period"] });
-  const [groupEntryForm, setGroupEntryForm] = useState({ name: "", weight: "1", score: "", description: "" });
-  const [teamReminderForm, setTeamReminderForm] = useState({ text: "", due_at: "", recurrence: "once" as Reminder["recurrence"] });
   const [stars, setStars] = useState(100);
   const [customStars, setCustomStars] = useState("100");
   const [settingsDraft, setSettingsDraft] = useState<Settings>(defaultSettings());
@@ -242,16 +237,17 @@ export default function App() {
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(id); }, []);
   useEffect(() => { setMonthAnchor(null); }, [calendar]);
   useEffect(() => {
-    if (!quick && !showSettings && !confirm) return;
+    if (!quick && !showSettings && !confirm && !teamItemSheet) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (confirm) setConfirm(null);
       else if (quick) setQuick(null);
+      else if (teamItemSheet) setTeamItemSheet(null);
       else setShowSettings(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [quick, showSettings, confirm]);
+  }, [quick, showSettings, confirm, teamItemSheet]);
 
   async function loadAll() {
     setLoading(true);
@@ -311,32 +307,17 @@ export default function App() {
 
   async function loadGroupDetails(id: number) {
     try {
-      setGroupTables([]);
       setMembers([]);
-      setLeaderboard([]);
-      setGroupEntries([]);
-      setGroupPeriodLabel("");
-      const gt = (await api.groupTables(id)) || [];
-      setGroupTables(gt);
-      // The selected table is resolved against the freshly loaded list.
-      const tableId = selectedGroupTableId && gt.some((x) => x.id === selectedGroupTableId) ? selectedGroupTableId : gt[0]?.id ?? null;
-      if (tableId !== selectedGroupTableId) setSelectedGroupTableId(tableId);
-      const role = groups.find((g) => g.id === id)?.role;
-      const canSeeBoard = role === "owner" || role === "co_leader";
-      const [m, lb, ge] = await Promise.all([
-        api.groupMembers(id),
-        canSeeBoard && tableId ? api.leaderboard(id, tableId) : Promise.resolve(null),
-        tableId ? api.groupEntries(id, tableId) : Promise.resolve(null),
-      ]);
+      setGroupItems([]);
+      const [m, items] = await Promise.all([api.groupMembers(id), api.groupItems(id)]);
       setMembers(m || []);
-      setLeaderboard(lb?.leaderboard || []);
-      setGroupEntries(ge?.entries || []);
-      setGroupPeriodLabel(lb?.period?.label || ge?.period?.label || "");
+      setGroupItems(items || []);
     } catch (e) {
       setNotice({ kind: "err", text: e instanceof Error ? e.message : tr("error") });
     }
   }
-  useEffect(() => { if (selectedGroupId) void loadGroupDetails(selectedGroupId); }, [selectedGroupId, selectedGroupTableId]);
+  useEffect(() => { if (selectedGroupId) void loadGroupDetails(selectedGroupId); }, [selectedGroupId]);
+  useEffect(() => { setTeamFilter("all"); }, [selectedGroupId]);
 
   async function run<T>(key: string, fn: () => Promise<T>, ok?: string): Promise<T | undefined> {
     setBusy(key);
@@ -735,47 +716,63 @@ export default function App() {
     }
   }
 
-  async function createGroupTable() {
-    if (!selectedGroup || !groupTableForm.title.trim()) return;
-    const created = await run("group-table", () => api.createGroupTable(selectedGroup.id, {
-      title: groupTableForm.title.trim(), table_type: groupTableForm.table_type, period: groupTableForm.period,
-    }), tr("saved"));
-    if (created) {
-      setGroupTableForm({ title: "", table_type: "custom", period: "weekly" });
-      setSelectedGroupTableId(created.id);
-      await loadGroupDetails(selectedGroup.id);
-    }
-  }
-
-  async function addGroupEntry() {
-    if (!selectedGroup || !selectedGroupTableId || !groupEntryForm.name.trim()) return;
-    const created = await run("group-entry", () => api.createGroupEntry(selectedGroup.id, selectedGroupTableId, {
-      name: groupEntryForm.name.trim(), weight: groupEntryForm.weight || "1", score: groupEntryForm.score || "0", description: groupEntryForm.description,
-    }), tr("saved"));
-    if (created) {
-      setGroupEntryForm({ name: "", weight: "1", score: "", description: "" });
-      await loadGroupDetails(selectedGroup.id);
-    }
-  }
-
   async function makeInvite() {
     if (!selectedGroup) return;
     const r = await run("invite", () => api.createInvite(selectedGroup.id, { expires_in_hours: 72, max_uses: 50 }), tr("saved"));
     if (r) setInviteLink(r.link);
   }
 
-  async function createTeamReminder() {
-    if (!selectedGroup || !isLeader || !teamReminderForm.text.trim()) return;
-    const due = fromLocalInput(teamReminderForm.due_at);
-    if (!due) return;
-    const created = await run("team-reminder", () => api.createReminder({
-      text: teamReminderForm.text.trim(), due_at: due, recurrence: teamReminderForm.recurrence,
-      timezone: settingsDraft.timezone || "UTC", group_id: selectedGroup.id,
-    }), tr("saved"));
-    if (created) {
-      setReminders((v) => [created, ...v]);
-      setTeamReminderForm({ text: "", due_at: "", recurrence: "once" });
+  /* ---------------------------------------------------------------- team plan items */
+  function openNewTeamItem(day: Date) {
+    haptic("tap");
+    const dateStr = dateInputValue(day);
+    setTeamItemSheet({ mode: "new", title: "", notes: "", date: dateStr, time: defaultReminderTime(dateStr), importance: 3 });
+  }
+  function openEditTeamItem(item: GroupItem) {
+    haptic("tap");
+    const d = new Date(item.due_at);
+    setTeamItemSheet({
+      mode: "edit", id: item.id, title: item.title, notes: item.notes || "",
+      date: dateInputValue(d), time: timeInputValue(d), importance: Math.max(1, Math.min(5, Number(item.importance) || 3)),
+    });
+  }
+  const sortItems = (list: GroupItem[]) => [...list].sort(byDue);
+  async function saveTeamItem() {
+    if (!selectedGroup || !teamItemSheet || !teamItemSheet.title.trim()) return;
+    const due = localIso(teamItemSheet.date, teamItemSheet.time);
+    if (!due) { setNotice({ kind: "err", text: tr("timeNeeded") }); haptic("error"); return; }
+    const body = { title: teamItemSheet.title.trim(), notes: teamItemSheet.notes.trim(), due_at: due, importance: teamItemSheet.importance };
+    if (teamItemSheet.mode === "new") {
+      const created = await run("team-item", () => api.createGroupItem(selectedGroup.id, body), tr("teamItemAdded"));
+      if (created) {
+        setGroupItems((v) => sortItems([...v, created]));
+        // Jump the strip to the day the item landed on so the member sees it immediately.
+        const landed = new Date(created.due_at);
+        setTeamWeekAnchor(landed); setTeamDay(landed); setTeamFilter("all");
+        setTeamItemSheet(null);
+      }
+    } else if (teamItemSheet.id) {
+      const updated = await run("team-item", () => api.patchGroupItem(selectedGroup.id, teamItemSheet.id!, body), tr("saved"));
+      if (updated) {
+        setGroupItems((v) => sortItems(v.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))));
+        const landed = new Date(updated.due_at);
+        setTeamWeekAnchor(landed); setTeamDay(landed);
+        setTeamItemSheet(null);
+      }
     }
+  }
+  function deleteTeamItem() {
+    if (!selectedGroup || !teamItemSheet || !teamItemSheet.id) return;
+    const itemId = teamItemSheet.id;
+    const groupId = selectedGroup.id;
+    setTeamItemSheet(null);
+    askConfirm({
+      title: tr("deleteTeamItemTitle"), body: tr("deleteTeamItemBody"), confirmLabel: tr("delete"),
+      run: async () => {
+        const ok = await run("team-item-del", async () => { await api.deleteGroupItem(groupId, itemId); return true; }, tr("deleted"));
+        if (ok) setGroupItems((v) => v.filter((x) => x.id !== itemId));
+      },
+    });
   }
 
   async function changeMemberRole(groupId: number, userId: number, role: "co_leader" | "member") {
@@ -882,7 +879,6 @@ export default function App() {
   const selectedTable = tables.find((x) => x.id === selectedTableId) || null;
   const selectedGroup = groups.find((x) => x.id === selectedGroupId) || null;
   const isLeader = selectedGroup?.role === "owner" || selectedGroup?.role === "co_leader";
-  const selectedGroupTable = groupTables.find((x) => x.id === selectedGroupTableId) || null;
   const trendValues = tableResult?.result?.items?.length
     ? tableResult.result.items.map((e) => Number(e.score || 0) * Number(e.weight || 1))
     : tableEntries.slice(-8).map((e) => Number(e.score || 0));
@@ -1413,7 +1409,7 @@ export default function App() {
             {sections.map((s) => (
               <div key={s.id} className="ledger-row">
                 <div className="lr-main">
-                  <div className="lr-title"><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 99, background: s.color || "var(--butter)", marginInlineEnd: 8 }} />{s.name}</div>
+                  <div className="lr-title"><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 99, background: "var(--muted)", marginInlineEnd: 8 }} />{s.name}</div>
                 </div>
                 <div className="lr-side"><IconButton icon="trash" tone="danger" className="sm" label={`${tr("delete")} ${s.name}`} onClick={() => void deleteSection(s.id)} /></div>
               </div>
@@ -1454,16 +1450,21 @@ export default function App() {
 
   const teamWeekStart = startOfWeek(teamWeekAnchor, weekStartsOn);
   const teamWeekDates = weekDates(teamWeekAnchor, weekStartsOn);
-  const teamReminders = selectedGroup ? reminders.filter((r) => r.group_id === selectedGroup.id) : [];
   const teamDayShown = teamWeekDates.find((d) => isSameDay(d, teamDay)) || teamWeekDates[0];
-  const teamDayItems = teamReminders.filter((r) => isSameDay(new Date(r.due_at), teamDayShown)).sort(byDue);
-  const leaderPercentTotal = leaderboard.reduce((sum, r) => sum + Math.max(0, Number(r.percent || 0)), 0);
-  const shareOf = (r: LeaderboardRow) => (leaderPercentTotal > 0 ? (Math.max(0, Number(r.percent || 0)) / leaderPercentTotal) * 100 : 0);
+  const teamWeekItems = groupItems.filter((it) => teamWeekDates.some((d) => isSameDay(new Date(it.due_at), d)));
+  const teamDayAll = groupItems.filter((it) => isSameDay(new Date(it.due_at), teamDayShown)).sort(byDue);
+  const teamDayItems = teamDayAll.filter((it) => teamFilter === "all" || it.user_id === teamFilter);
+  const memberName = (m: { user_id: number; first_name?: string }) => m.first_name || `${tr("member")} ${n(m.user_id)}`;
+  const memberColor = (userId: number) => AVATAR_COLORS[((userId % 6) + 6) % 6];
   const moveTeamWeek = (delta: number) => {
     const next = addDays(teamWeekStart, delta);
     setTeamWeekAnchor(next);
     setTeamDay(next);
   };
+  // Members ordered by how many items they put on this week's plan (so active people are first in the filter).
+  const weekCountByUser = new Map<number, number>();
+  for (const it of teamWeekItems) weekCountByUser.set(it.user_id, (weekCountByUser.get(it.user_id) || 0) + 1);
+  const filterMembers = [...members].sort((a, b) => (weekCountByUser.get(b.user_id) || 0) - (weekCountByUser.get(a.user_id) || 0));
 
   const groupTab = (
     <div className="stack" style={{ gap: 14 }}>
@@ -1502,15 +1503,13 @@ export default function App() {
 
           {selectedGroup ? (
             <>
-              <div className="card weekboard">
+              <div className="card weekboard team-board">
                 <div className="sec-head" style={{ marginBottom: 4 }}>
                   <div>
-                    <h2>{tr("teamBoard")}</h2>
-                    <p className="sec-hint">
-                      {selectedGroupTable ? `${selectedGroupTable.title}${groupPeriodLabel ? ` · ${groupPeriodLabel}` : ""}` : tr("teamSub")}
-                    </p>
+                    <h2>{tr("teamPlan")}</h2>
+                    <p className="sec-hint">{tr("teamPlanHint")}</p>
                   </div>
-                  <Badge tone="teal"><Icon name="chart" size={13} />{n(leaderboard.length || groupEntries.length)}</Badge>
+                  <Badge tone="muted"><Icon name="calendar" size={13} />{n(teamWeekItems.length)}</Badge>
                 </div>
 
                 <div className="weeknav" style={{ marginTop: 6 }}>
@@ -1528,165 +1527,80 @@ export default function App() {
                 <TeamWeekStrip
                   days={teamWeekDates}
                   selected={teamDayShown}
-                  reminders={teamReminders}
+                  items={groupItems}
                   today={today}
                   lang={lang}
                   calendar={calendar}
                   n={n}
-                  onPick={setTeamDay}
+                  onPick={(d) => { setTeamDay(d); haptic("select"); }}
                 />
 
-                <div className="tw-items">
-                  {teamDayItems.length === 0 ? (
-                    <p className="tw-empty">{teamReminders.length === 0 ? tr("noGroupReminders") : tr("noItemsToday")}</p>
-                  ) : teamDayItems.map((r) => (
-                    <button key={r.id} type="button" className="due-row team-due" onClick={() => openReminder(r)}>
-                      <span className="dia" />
-                      <span className="due-main">
-                        <b>{r.text}</b>
-                        <span className="due-meta"><span className="num">{n(minutesToClock(minutesOfDay(new Date(r.due_at))))}</span> · {r.recurrence === "once" ? tr("oneTime") : tr(RECURRENCE_KEY[r.recurrence] || r.recurrence)}</span>
-                      </span>
-                      <Badge tone={r.status === "done" ? "muted" : "coral"}>{tr(STATUS_KEY[r.status] || r.status)}</Badge>
-                    </button>
-                  ))}
+                {/* Member filter: everyone, or one person's items on the shown day. */}
+                <div className="pill-row scroll team-filter" role="tablist" aria-label={tr("filterByMember")} style={{ marginTop: 12 }}>
+                  <button type="button" role="tab" aria-selected={teamFilter === "all"} className="pill" onClick={() => { setTeamFilter("all"); haptic("select"); }}>
+                    {tr("everyone")}
+                  </button>
+                  {filterMembers.map((m) => {
+                    const name = memberName(m);
+                    const active = teamFilter === m.user_id;
+                    return (
+                      <button
+                        key={m.user_id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className="pill team-filter-pill"
+                        onClick={() => { setTeamFilter(active ? "all" : m.user_id); haptic("select"); }}
+                      >
+                        <span className="av sm" style={{ background: memberColor(m.user_id) }}>{name.slice(0, 1)}</span>
+                        {name}
+                        {weekCountByUser.get(m.user_id) ? <span className="pill-count num">{n(weekCountByUser.get(m.user_id)!)}</span> : null}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {groupTables.length > 0 ? (
-                  <div className="pill-row scroll" role="tablist" aria-label={tr("groupTables")} style={{ marginTop: 12 }}>
-                    {groupTables.map((t) => (
-                      <button key={t.id} type="button" role="tab" aria-selected={selectedGroupTableId === t.id} className="pill" onClick={() => setSelectedGroupTableId(t.id)}>
-                        {t.title}
+                <div className="team-day-head">
+                  <b>{isSameDay(teamDayShown, today) ? tr("today") : dayLabel(teamDayShown, lang, calendar, n)}</b>
+                  <span className="num">{n(teamDayItems.length)}</span>
+                </div>
+
+                <div className="team-day-list">
+                  {teamDayItems.length === 0 ? (
+                    <div className="team-empty">
+                      <span className="team-empty-ic"><Icon name="calendar" size={24} /></span>
+                      <b>{teamDayAll.length > 0 && teamFilter !== "all" ? tr("noItemsForMember") : tr("noTeamItemsDay")}</b>
+                      <span>{teamDayAll.length > 0 && teamFilter !== "all" ? tr("noItemsForMemberHint") : tr("noTeamItemsDayHint")}</span>
+                    </div>
+                  ) : teamDayItems.map((it) => {
+                    const who = it.first_name || `${tr("member")} ${n(it.user_id)}`;
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        className={`team-item imp-${Math.max(1, Math.min(5, Number(it.importance) || 3))}`}
+                        style={{ "--imp": impColor(it.importance) } as CSSProperties}
+                        onClick={() => { if (it.can_edit) openEditTeamItem(it); else { haptic("tap"); setNotice({ kind: "ok", text: `${who} · ${tr("onlyOwnItems")}` }); } }}
+                      >
+                        <span className="team-time num">{n(minutesToClock(minutesOfDay(new Date(it.due_at))))}</span>
+                        <span className="team-main">
+                          <b>{it.title}</b>
+                          <span className="team-who">
+                            <span className="av sm" style={{ background: memberColor(it.user_id) }}>{who.slice(0, 1)}</span>
+                            <span className="team-who-name">{who}</span>
+                            {it.notes ? <span className="team-who-notes">· {it.notes}</span> : null}
+                          </span>
+                        </span>
+                        <span className="imp-tag" style={{ background: impColor(it.importance) }}>{tr(impKey(it.importance))}</span>
                       </button>
-                    ))}
-                  </div>
-                ) : null}
+                    );
+                  })}
+                </div>
 
-                <div className="hr" style={{ margin: "14px 0 6px" }} />
-
-                {isLeader ? (
-                  leaderboard.length === 0 ? (
-                    <Empty text={tr("noScoresYet")} icon="chart" />
-                  ) : (
-                    <>
-                      <div className="lanes-body">
-                        {leaderboard.map((r, i) => {
-                          const pct = Math.max(0, Math.min(100, Number(r.percent || 0)));
-                          const name = r.first_name || `${tr("member")} ${n(r.user_id)}`;
-                          return (
-                            <div key={r.user_id} className="lane">
-                              <div className="who">
-                                <span className="av" style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length] }}>{name.slice(0, 1)}</span>
-                                <span className="nm">{name}</span>
-                              </div>
-                              <div className="track">
-                                <span className={`bar b${(i % 6) + 1}`} style={{ insetInlineStart: 0, width: `${pct}%` }}>
-                                  <span className="num">{n(Math.round(pct))}{pctSign}</span>
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div className="scale-row">
-                        <span />
-                        <div className="scale num"><span>0</span><span>{n(50)}</span><span>{n(100)}{pctSign}</span></div>
-                      </div>
-                      <div className="share-card section-gap">
-                        <div className="sec-hint">{tr("shareTitle")} — {tr("shareHint")}</div>
-                        <div className="stackbar">
-                          {leaderboard.map((r, i) => (
-                            <i key={r.user_id} style={{ width: `${shareOf(r)}%`, background: AVATAR_COLORS[i % AVATAR_COLORS.length] }} />
-                          ))}
-                        </div>
-                        <div className="share-legend">
-                          {leaderboard.map((r, i) => (
-                            <span key={r.user_id}>
-                              <i style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length] }} />
-                              {r.first_name || `${tr("member")} ${n(r.user_id)}`}
-                              <b className="num">{n(Math.round(shareOf(r) * 10) / 10)}{pctSign}</b>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  )
-                ) : (
-                  <>
-                    <p className="sheet-note" style={{ margin: "4px 0 2px" }}>{tr("membersOnlyOwn")}</p>
-                    {groupEntries.length === 0 ? <Empty text={tr("noEntries")} icon="list" /> : groupEntries.map((e) => (
-                      <div key={e.id} className="ledger-row">
-                        <div className="lr-main">
-                          <div className="lr-title">{e.name}</div>
-                          {e.description ? <div className="lr-meta">{e.description}</div> : null}
-                        </div>
-                        <div className="lr-side">
-                          <span className="score-pill num">{n(e.score)}</span>
-                          <Badge tone="muted">{tr("weight")} {n(e.weight)}</Badge>
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                )}
-
-                {groupTables.length > 0 ? (
-                  <div className="section-gap">
-                    <Drawer title={isLeader ? tr("groupEntries") : tr("yourEntries")} icon="list" meta={`${n(groupEntries.length)} ${tr("entriesWord")}`}>
-                      {groupEntries.length === 0 ? <Empty text={tr("noEntries")} icon="list" /> : groupEntries.map((e) => (
-                        <div key={e.id} className="ledger-row">
-                          <div className="lr-main">
-                            <div className="lr-title">{isLeader && e.first_name ? `${e.first_name}: ` : ""}{e.name}</div>
-                            {e.description ? <div className="lr-meta">{e.description}</div> : null}
-                          </div>
-                          <div className="lr-side">
-                            <span className="score-pill num">{n(e.score)}</span>
-                            <Badge tone="muted">{tr("weight")} {n(e.weight)}</Badge>
-                          </div>
-                        </div>
-                      ))}
-                    </Drawer>
-                  </div>
-                ) : null}
-
-                {groupTables.length > 0 ? (
-                  <div className="section-gap">
-                    <Drawer title={tr("addToTable")} icon="plus">
-                      <Field label={tr("selectTable")}>
-                        <select value={selectedGroupTableId ?? ""} onChange={(e) => setSelectedGroupTableId(e.target.value ? Number(e.target.value) : null)}>
-                          {groupTables.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-                        </select>
-                      </Field>
-                      <div className="form-grid two">
-                        <Field label={tr("name")} className="span-2"><input value={groupEntryForm.name} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, name: e.target.value })} /></Field>
-                        <Field label={tr("score")}><input inputMode="decimal" value={groupEntryForm.score} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, score: e.target.value })} placeholder={tr("scorePlaceholder")} /></Field>
-                        <Field label={tr("weight")}><input inputMode="decimal" value={groupEntryForm.weight} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, weight: e.target.value })} /></Field>
-                        <Field label={tr("description")} className="span-2"><input value={groupEntryForm.description} onChange={(e) => setGroupEntryForm({ ...groupEntryForm, description: e.target.value })} /></Field>
-                      </div>
-                      <Button onClick={() => void addGroupEntry()} disabled={!selectedGroupTableId || !groupEntryForm.name.trim() || busy === "group-entry"}>
-                        <Icon name="plus" size={17} />{tr("addEntry")}
-                      </Button>
-                    </Drawer>
-                  </div>
-                ) : null}
+                <Button block className="team-add" onClick={() => openNewTeamItem(teamDayShown)}>
+                  <Icon name="plus" size={18} stroke={2.4} />{tr("addTeamItem")}
+                </Button>
               </div>
-
-              {isLeader ? (
-                <Drawer title={tr("makeTable")} icon="chart" meta={`${n(groupTables.length)} · ${tr("groupTables")}`}>
-                  <div className="form-grid two">
-                    <Field label={tr("tableName")} className="span-2"><input value={groupTableForm.title} onChange={(e) => setGroupTableForm({ ...groupTableForm, title: e.target.value })} /></Field>
-                    <Field label={tr("kind")}>
-                      <select value={groupTableForm.table_type} onChange={(e) => setGroupTableForm({ ...groupTableForm, table_type: e.target.value as Table["table_type"] })}>
-                        {TABLE_TYPES.map((v) => <option key={v} value={v}>{tr(TYPE_KEY[v] || v)}</option>)}
-                      </select>
-                    </Field>
-                    <Field label={tr("period")}>
-                      <select value={groupTableForm.period} onChange={(e) => setGroupTableForm({ ...groupTableForm, period: e.target.value as Table["period"] })}>
-                        {PERIODS.map((v) => <option key={v} value={v}>{tr(PERIOD_KEY[v] || v)}</option>)}
-                      </select>
-                    </Field>
-                  </div>
-                  <Button onClick={() => void createGroupTable()} disabled={!groupTableForm.title.trim() || busy === "group-table"}><Icon name="plus" size={17} />{tr("addTable")}</Button>
-                </Drawer>
-              ) : null}
 
               <Drawer title={tr("membersAndRoles")} icon="users" meta={`${n(members.length)} ${tr("membersWord")}`}>
                 {isLeader ? (
@@ -1709,10 +1623,10 @@ export default function App() {
                   </div>
                 ) : null}
                 {members.length === 0 ? <Empty text={tr("empty")} icon="users" /> : members.map((m) => {
-                  const name = m.first_name || `${tr("member")} ${n(m.user_id)}`;
+                  const name = memberName(m);
                   return (
                     <div key={m.user_id} className="member-row">
-                      <span className="av" style={{ background: AVATAR_COLORS[(m.user_id % 6 + 6) % 6] }}>{name.slice(0, 1)}</span>
+                      <span className="av" style={{ background: memberColor(m.user_id) }}>{name.slice(0, 1)}</span>
                       <div className="mr-main">
                         <div className="mr-name">{name}</div>
                         <div className="mr-role">{tr(roleKey(m.role))}</div>
@@ -1744,27 +1658,6 @@ export default function App() {
                 })}
               </Drawer>
 
-              {isLeader ? (
-                <Drawer title={tr("addTeamReminder")} icon="bell" meta={n(teamReminders.length)}>
-                  <p className="sheet-note">{tr("teamReminderHint")}</p>
-                  <Field label={tr("title")}><input value={teamReminderForm.text} onChange={(e) => setTeamReminderForm({ ...teamReminderForm, text: e.target.value })} /></Field>
-                  <div className="sheet-grid">
-                    <Field label={tr("remindAt")}><input type="datetime-local" value={teamReminderForm.due_at} onChange={(e) => setTeamReminderForm({ ...teamReminderForm, due_at: e.target.value })} /></Field>
-                    <Field label={tr("recurring")}>
-                      <select value={teamReminderForm.recurrence} onChange={(e) => setTeamReminderForm({ ...teamReminderForm, recurrence: e.target.value as Reminder["recurrence"] })}>
-                        <option value="once">{tr("oneTime")}</option>
-                        <option value="daily">{tr("daily")}</option>
-                        <option value="weekly">{tr("weekly")}</option>
-                        <option value="monthly">{tr("monthly")}</option>
-                      </select>
-                    </Field>
-                  </div>
-                  <Button onClick={() => void createTeamReminder()} disabled={!teamReminderForm.text.trim() || !teamReminderForm.due_at || busy === "team-reminder"}>
-                    <Icon name="bell" size={17} />{tr("addReminder")}
-                  </Button>
-                </Drawer>
-              ) : null}
-
               <Drawer title={tr("groupsAndInvites")} icon="plus">
                 {groupFormFields}
               </Drawer>
@@ -1774,6 +1667,75 @@ export default function App() {
       )}
     </div>
   );
+
+  /* ---------------------------------------------------------------- team item sheet */
+  const teamSheet = teamItemSheet ? (
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setTeamItemSheet(null); }}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="team-sheet-title">
+        <div className="sheet-grab" />
+        <div className="sheet-head">
+          <div>
+            <h2 id="team-sheet-title">{teamItemSheet.mode === "new" ? tr("addTeamItem") : tr("editTeamItem")}</h2>
+            <p className="sheet-sub">
+              {selectedGroup?.name}
+              {teamItemSheet.date ? ` · ${dayLabel(new Date(`${teamItemSheet.date}T12:00:00`), lang, calendar, n)}` : ""}
+            </p>
+          </div>
+          <IconButton icon="x" label={tr("close")} onClick={() => setTeamItemSheet(null)} />
+        </div>
+        <div className="form-grid">
+          <Field label={tr("title")} className="span-2">
+            <input autoFocus value={teamItemSheet.title} onChange={(e) => setTeamItemSheet({ ...teamItemSheet, title: e.target.value })} placeholder={tr("teamItemPlaceholder")} maxLength={200} />
+          </Field>
+          <div className="sheet-grid span-2">
+            <Field label={tr("whenDate")}>
+              <input type="date" value={teamItemSheet.date} onChange={(e) => setTeamItemSheet({ ...teamItemSheet, date: e.target.value })} />
+            </Field>
+            <Field label={tr("whenTime")}>
+              <input type="time" value={teamItemSheet.time} onChange={(e) => setTeamItemSheet({ ...teamItemSheet, time: e.target.value })} />
+            </Field>
+          </div>
+          <Field label={tr("importance")} className="span-2">
+            <div className="imp-picker" role="radiogroup" aria-label={tr("importance")}>
+              {IMP_COLORS.map((c, i) => {
+                const level = i + 1;
+                const active = teamItemSheet.importance === level;
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`imp-opt ${active ? "on" : ""}`}
+                    style={{ "--imp": c } as CSSProperties}
+                    onClick={() => { setTeamItemSheet({ ...teamItemSheet, importance: level }); haptic("select"); }}
+                  >
+                    <span className="imp-swatch" style={{ background: c }}>
+                      {active ? <Icon name="check" size={12} stroke={3} /> : null}
+                    </span>
+                    <span>{tr(impKey(level))}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label={tr("notesOptional")} className="span-2">
+            <input value={teamItemSheet.notes} onChange={(e) => setTeamItemSheet({ ...teamItemSheet, notes: e.target.value })} maxLength={1000} />
+          </Field>
+        </div>
+        <div className="sheet-actions">
+          {teamItemSheet.mode === "edit" ? (
+            <Button variant="danger" onClick={() => deleteTeamItem()} disabled={busy === "team-item-del"} ariaLabel={tr("delete")}>
+              <Icon name="trash" size={17} />{tr("delete")}
+            </Button>
+          ) : null}
+          <Button onClick={() => void saveTeamItem()} disabled={!teamItemSheet.title.trim() || busy === "team-item"}>
+            <Icon name="check" size={17} />{busy === "team-item" ? tr("loading") : tr("save")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   /* ---------------------------------------------------------------- reminders view */
   const upcomingReminders = [...reminders].sort(byDue);
@@ -2164,6 +2126,7 @@ export default function App() {
       ) : null}
       {confirmSheet}
       {quickSheet}
+      {teamSheet}
       {settingsSheet}
     </div>
   );

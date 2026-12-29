@@ -65,6 +65,18 @@ class GroupMember(Base):
     group: Mapped[Group] = relationship(back_populates="members")
 
 
+class GroupItem(Base):
+    __tablename__ = "group_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    importance: Mapped[int] = mapped_column(Integer, default=3)  # 1..5 colour tag
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class InviteLink(Base):
     __tablename__ = "invite_links"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

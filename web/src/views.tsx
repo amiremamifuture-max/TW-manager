@@ -3,6 +3,7 @@ import {
   dayLabel, dayNumber, isSameDay, minutesOfDay, minutesToClock, weekdayShort, type CalendarSystem, type MonthCell,
 } from "./date";
 import { Icon } from "./icons";
+import { impColor } from "./importance";
 import type { Reminder, Todo } from "./types";
 
 export type Tr = (key: string) => string;
@@ -385,36 +386,39 @@ export function MonthPlanner(props: {
 }
 
 /* --------------------------------------------------------------------------
-   Team week strip — the seven days of the shown week with real reminder dots.
+   Team week strip — the seven days of the shown week; dots are colour-coded by
+   the importance tag of the team items planned on each day (most important first).
    -------------------------------------------------------------------------- */
 export function TeamWeekStrip(props: {
   days: Date[];
   selected: Date;
-  reminders: Reminder[];
+  items: { due_at: string; importance?: number }[];
   today: Date;
   lang: string;
   calendar: CalendarSystem;
   n: N;
   onPick: (day: Date) => void;
 }) {
-  const { days, reminders, today, lang, calendar, n } = props;
+  const { days, items, today, lang, calendar, n } = props;
   return (
     <div className="tw-strip">
       {days.map((day) => {
-        const count = reminders.filter((r) => isSameDay(new Date(r.due_at), day)).length;
+        const dayItems = items.filter((it) => isSameDay(new Date(it.due_at), day));
+        // Show up to 3 dots, most important first, so the strip doubles as a priority heat-map.
+        const dots = dayItems.map((it) => Math.max(1, Math.min(5, Number(it.importance) || 3))).sort((a, b) => b - a).slice(0, 3);
         const sel = isSameDay(day, props.selected);
         return (
           <button
             key={day.getTime()}
             type="button"
-            className={`tw-day ${isSameDay(day, today) ? "today" : ""} ${sel ? "sel" : ""} ${count ? "has-rem" : ""}`}
-            aria-label={dayLabel(day, lang, calendar, n)}
+            className={`tw-day ${isSameDay(day, today) ? "today" : ""} ${sel ? "sel" : ""} ${dots.length ? "has-rem" : ""}`}
+            aria-label={`${dayLabel(day, lang, calendar, n)}${dots.length ? ` — ${n(dayItems.length)}` : ""}`}
             aria-pressed={sel}
             onClick={() => props.onPick(day)}
           >
             <span>{weekdayShort(day, lang)}</span>
             <b>{n(dayNumber(day, calendar))}</b>
-            <span className="tw-dots">{Array.from({ length: Math.min(3, count) }).map((_, i) => <i key={i} />)}</span>
+            <span className="tw-dots">{dots.map((imp, i) => <i key={i} style={{ background: impColor(imp) }} />)}</span>
           </button>
         );
       })}

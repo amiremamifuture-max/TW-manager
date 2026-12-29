@@ -20,8 +20,8 @@ from .access import AccessError, audit, create_invite, ensure_personal_section_o
 from .auth import current_telegram_user
 from .config import admin_ids, settings
 from .database import db_session, engine
-from .models import Base, Entry, Group, GroupMember, Payment, Reminder, ScoreTable, Section, TablePeriod, TableRule, Todo, User, UserSettings
-from .schemas import EntryIn, ExportIn, GroupIn, InviteIn, InvoiceIn, MemberRoleIn, ReminderIn, ReminderPatch, SectionIn, SettingsPatch, TableIn, TableRuleIn, TodoIn, TodoPatch
+from .models import Base, Entry, Group, GroupItem, GroupMember, Payment, Reminder, ScoreTable, Section, TablePeriod, TableRule, Todo, User, UserSettings
+from .schemas import EntryIn, ExportIn, GroupIn, GroupItemIn, GroupItemPatch, InviteIn, InvoiceIn, MemberRoleIn, ReminderIn, ReminderPatch, SectionIn, SettingsPatch, TableIn, TableRuleIn, TodoIn, TodoPatch
 from .services import bands_from_model, calc_entries, period_label, rule_from_model
 from .scheduler import start_scheduler, stop_scheduler
 from core.scoring import validate_rule
@@ -535,6 +535,56 @@ async def leaderboard(group_id: int, table_id: int, period: str | None = None, t
         out.append({"user_id": item["user_id"], "first_name": item["first_name"], "total": result["total"], "percent": result["percent"], "grade": result["grade"], "count": result["count"]})
     out.sort(key=lambda x: float(x["percent"]), reverse=True)
     return {"period": {"id": p.id, "label": p.label}, "leaderboard": out}
+
+
+# ------------------------------------------------------------------ team plan items (shared timed items, 1..5 importance)
+
+def _group_item_out(i: GroupItem, first_name: str, can_edit: bool) -> dict:
+    due = i.due_at if i.due_at.tzinfo is not None else i.due_at.replace(tzinfo=timezone.utc)
+    return {"id": i.id, "group_id": i.group_id, "user_id": i.user_id, "first_name": first_name or "", "title": i.title, "notes": i.notes or "", "due_at": due.isoformat(), "importance": i.importance, "can_edit": can_edit}
+
+
+@app.get("/api/groups/{group_id}/items")
+async def list_group_items(group_id: int, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
+    member = await require_group_member(db, group_id, tg["id"])
+    leader = member.role in ("owner", "co_leader")
+    rows = (await db.execute(select(GroupItem, User.first_name).join(User, User.id == GroupItem.user_id).where(GroupItem.group_id == group_id).order_by(GroupItem.due_at, GroupItem.id))).all()
+    return [_group_item_out(i, name, i.user_id == tg["id"] or leader) for i, name in rows]
+
+
+@app.post("/api/groups/{group_id}/items")
+async def create_group_item(group_id: int, body: GroupItemIn, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
+    await require_group_member(db, group_id, tg["id"])
+    it = GroupItem(group_id=group_id, user_id=tg["id"], **body.model_dump())
+    db.add(it); await db.flush()
+    name = await db.scalar(select(User.first_name).where(User.id == tg["id"])) or ""
+    await audit(db, actor_user_id=tg["id"], group_id=group_id, action="group_item_created", details=body.title)
+    await db.commit(); await db.refresh(it)
+    return _group_item_out(it, name, True)
+
+
+@app.patch("/api/groups/{group_id}/items/{item_id}")
+async def patch_group_item(group_id: int, item_id: int, body: GroupItemPatch, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
+    member = await require_group_member(db, group_id, tg["id"])
+    it = await db.scalar(select(GroupItem).where(GroupItem.id == item_id, GroupItem.group_id == group_id))
+    if not it: err(404, "Item not found")
+    if it.user_id != tg["id"] and member.role not in ("owner", "co_leader"): err(403, "You can only change your own items")
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if v is not None: setattr(it, k, v)
+    name = await db.scalar(select(User.first_name).where(User.id == it.user_id)) or ""
+    await db.commit(); await db.refresh(it)
+    return _group_item_out(it, name, True)
+
+
+@app.delete("/api/groups/{group_id}/items/{item_id}")
+async def delete_group_item(group_id: int, item_id: int, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
+    member = await require_group_member(db, group_id, tg["id"])
+    it = await db.scalar(select(GroupItem).where(GroupItem.id == item_id, GroupItem.group_id == group_id))
+    if not it: err(404, "Item not found")
+    if it.user_id != tg["id"] and member.role not in ("owner", "co_leader"): err(403, "You can only change your own items")
+    await db.delete(it)
+    await audit(db, actor_user_id=tg["id"], group_id=group_id, action="group_item_deleted", details=it.title)
+    await db.commit(); return {"deleted": True}
 
 
 @app.get("/api/reminders")

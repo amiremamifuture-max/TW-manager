@@ -87,6 +87,18 @@ export type Todo = {
 
 export type Group = { id: number; name: string; role?: string; owner_id?: number };
 export type GroupMember = { user_id: number; first_name?: string; username?: string | null; role: string };
+/** Team plan item: a timed item any member adds for the group, tagged with a 1..5 importance colour. */
+export type GroupItem = {
+  id: number;
+  group_id: number;
+  user_id: number;
+  first_name?: string;
+  title: string;
+  notes: string;
+  due_at: string;
+  importance: number;
+  can_edit: boolean;
+};
 export type LeaderboardRow = { user_id: number; first_name?: string; total: string; percent: string; grade: string; count: number };
 export type Reminder = {
   id: number;

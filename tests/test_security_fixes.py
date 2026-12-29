@@ -173,3 +173,53 @@ async def test_dev_login_only_on_loopback_with_setting(monkeypatch):
         settings.cache_clear()
         app.dependency_overrides.clear()
         await engine.dispose()
+
+
+async def test_group_items_flow_and_permissions(client):
+    """Team plan items: every member can add; only the author or a leader may edit/delete; 1..5 importance enforced."""
+    gid, _tid, owner, member = await make_group(client)
+    stranger = {"X-Test-User": "3"}
+    due = "2026-12-29T09:30:00Z"
+
+    r = await client.post(f"/api/groups/{gid}/items", json={"title": "Owner item", "due_at": due, "importance": 5, "notes": "deck"}, headers=owner)
+    assert r.status_code == 200
+    owner_item = r.json()
+    assert owner_item["user_id"] == 1 and owner_item["importance"] == 5 and owner_item["can_edit"] is True
+    assert owner_item["due_at"].endswith("+00:00")  # timezone-aware instant so the browser shows local time
+
+    r = await client.post(f"/api/groups/{gid}/items", json={"title": "Member item", "due_at": due, "importance": 2}, headers=member)
+    assert r.status_code == 200
+    member_item = r.json()
+    assert member_item["user_id"] == 2 and member_item["first_name"] == "U2"
+
+    # can_edit is computed per viewer
+    lst = (await client.get(f"/api/groups/{gid}/items", headers=member)).json()
+    by_id = {x["id"]: x for x in lst}
+    assert by_id[owner_item["id"]]["can_edit"] is False
+    assert by_id[member_item["id"]]["can_edit"] is True
+
+    # a regular member cannot touch someone else's item
+    assert (await client.patch(f"/api/groups/{gid}/items/{owner_item['id']}", json={"title": "hack"}, headers=member)).status_code == 403
+    assert (await client.delete(f"/api/groups/{gid}/items/{owner_item['id']}", headers=member)).status_code == 403
+
+    # the author edits own item; a leader (owner) may edit anyone's item
+    r = await client.patch(f"/api/groups/{gid}/items/{member_item['id']}", json={"title": "Member v2", "importance": 4}, headers=member)
+    assert r.status_code == 200 and r.json()["title"] == "Member v2" and r.json()["importance"] == 4
+    r = await client.patch(f"/api/groups/{gid}/items/{member_item['id']}", json={"importance": 1}, headers=owner)
+    assert r.status_code == 200 and r.json()["importance"] == 1 and r.json()["user_id"] == 2
+
+    # validation: importance must be an integer 1..5, title non-empty, due_at a datetime
+    for bad in ({"importance": 0}, {"importance": 6}, {"importance": 2.5}, {"title": ""}, {"due_at": "nope"}):
+        body = {"title": "x", "due_at": due, "importance": 3, **bad}
+        assert (await client.post(f"/api/groups/{gid}/items", json=body, headers=owner)).status_code == 422, bad
+
+    # non-members are locked out
+    assert (await client.get(f"/api/groups/{gid}/items", headers=stranger)).status_code == 403
+    assert (await client.post(f"/api/groups/{gid}/items", json={"title": "x", "due_at": due, "importance": 3}, headers=stranger)).status_code == 403
+
+    # delete own; second delete is 404; owner deletes the rest
+    r = await client.delete(f"/api/groups/{gid}/items/{member_item['id']}", headers=member)
+    assert r.status_code == 200 and r.json() == {"deleted": True}
+    assert (await client.delete(f"/api/groups/{gid}/items/{member_item['id']}", headers=member)).status_code == 404
+    assert (await client.delete(f"/api/groups/{gid}/items/{owner_item['id']}", headers=owner)).json() == {"deleted": True}
+    assert (await client.get(f"/api/groups/{gid}/items", headers=owner)).json() == []

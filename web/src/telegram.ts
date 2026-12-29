@@ -19,7 +19,7 @@ export type TelegramWebApp = {
 };
 
 // Keep in sync with --paper in index.css so Telegram's header and status bar blend with the app.
-const CHROME_BG: Record<"light" | "dark", string> = { light: "#eef1ff", dark: "#171532" };
+const CHROME_BG: Record<"light" | "dark", string> = { light: "#f1f1f2", dark: "#0b0b0d" };
 
 export function getInitData(): string {
   const tg = getTelegram();
