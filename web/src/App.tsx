@@ -49,6 +49,8 @@ type QuickState = {
   time: string; // HH:MM, local; empty means "no time" for a task
   recurrence: Reminder["recurrence"];
   status?: Reminder["status"];
+  delayCustomOpen?: boolean; // missed task: the custom delay picker is open
+  delayCustom?: string; // datetime-local value for the custom delay
 };
 
 type TeamItemSheet = {
@@ -154,6 +156,21 @@ function defaultReminderTime(dateStr: string): string {
 function roleKey(role?: string) {
   return role === "owner" ? "owner" : role === "co_leader" ? "coLeader" : "member";
 }
+/** ISO instant -> value for <input type="datetime-local"> in local time. */
+function toLocalInput(d: Date) {
+  return `${dateInputValue(d)}T${timeInputValue(d)}`;
+}
+/** A task is missed when it is still open after its time has passed. */
+function isMissedTodo(todo: Todo | undefined, nowMs: number) {
+  return !!todo && todo.status === "open" && !!todo.due_at && new Date(todo.due_at).getTime() < nowMs;
+}
+/** Delay presets for a missed task: how long from now to push it. */
+const DELAY_PRESETS: { key: string; ms: number }[] = [
+  { key: "delay1h", ms: 60 * 60 * 1000 },
+  { key: "delay3h", ms: 3 * 60 * 60 * 1000 },
+  { key: "delay6h", ms: 6 * 60 * 60 * 1000 },
+  { key: "delay1d", ms: 24 * 60 * 60 * 1000 },
+];
 
 const filterDay = (iso: string | null | undefined, day: Date) => !!iso && isSameDay(new Date(iso), day);
 const byDue = (a: { due_at: string | null }, b: { due_at: string | null }) => {
@@ -491,6 +508,7 @@ export default function App() {
     setQuick({
       mode: "edit", type: "todo", id: todo.id, title: todo.title, notes: todo.notes || "",
       date: dateInputValue(d || selectedDate), time: d ? timeInputValue(d) : "", recurrence: "once",
+      delayCustomOpen: false, delayCustom: "",
     });
   }
   function openReminder(r: Reminder) {
@@ -525,6 +543,22 @@ export default function App() {
         haptic("tap");
       }
     }
+  }
+
+  /** Missed task: push its time to `newDue`, keep the open sheet in sync, offer Undo. */
+  async function delayTodo(todo: Todo, newDue: Date) {
+    const prev = todo.due_at ? new Date(todo.due_at) : null;
+    const updated = await run("delay", () => api.patchTodo(todo.id, { due_at: newDue.toISOString() }));
+    if (!updated) return;
+    setTodos((v) => v.map((x) => (x.id === todo.id ? { ...x, ...updated } : x)));
+    setQuick((q) => (q && q.type === "todo" && q.id === todo.id ? { ...q, date: dateInputValue(newDue), time: timeInputValue(newDue), delayCustomOpen: false, delayCustom: "" } : q));
+    haptic("success");
+    const when = `${isSameDay(newDue, today) ? tr("today") : dayLabel(newDue, lang, calendar, n)} · ${n(timeInputValue(newDue))}`;
+    offerUndo(tr("delayedTo").replace("{time}", when), async () => {
+      const restored = await api.patchTodo(todo.id, { due_at: (prev ?? newDue).toISOString() });
+      setTodos((v) => v.map((x) => (x.id === todo.id ? { ...x, ...restored } : x)));
+      if (prev) setQuick((q) => (q && q.type === "todo" && q.id === todo.id ? { ...q, date: dateInputValue(prev), time: timeInputValue(prev) } : q));
+    });
   }
 
   async function saveQuick() {
@@ -941,6 +975,7 @@ export default function App() {
         <button type="button" className="task-open" onClick={() => openTodo(todo)}>
           <span className="task-title">{todo.title}</span>
           <span className="task-meta">
+            {late ? <span className="missed-tag">{tr("missed")}</span> : null}
             <span className={`num ${late ? "late" : ""}`}>{todo.due_at ? dueLabel(todo.due_at) : tr("noTimeSet")}</span>
             {todo.notes ? <span>· {todo.notes}</span> : null}
           </span>
@@ -1914,6 +1949,8 @@ export default function App() {
 
   /* ---------------------------------------------------------------- quick add / edit sheet */
   const editingTodoHasTime = quick?.type === "todo" && quick.mode === "edit" && !!todos.find((x) => x.id === quick.id)?.due_at;
+  const quickTodo = quick?.type === "todo" && quick.mode === "edit" ? todos.find((x) => x.id === quick.id) : undefined;
+  const quickMissed = isMissedTodo(quickTodo, now.getTime());
   const quickSheet = quick ? (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setQuick(null); }}>
       <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="quick-title">
@@ -1939,6 +1976,60 @@ export default function App() {
             <button type="button" role="tab" aria-selected={quick.type === "reminder"} onClick={() => { haptic("select"); setQuick({ ...quick, type: "reminder", time: quick.time || defaultReminderTime(quick.date) }); }}>
               <Icon name="bell" size={16} />{tr("quickReminder")}
             </button>
+          </div>
+        ) : null}
+        {quickMissed && quickTodo ? (
+          <div className="missed-box" role="group" aria-label={tr("missed")}>
+            <div className="missed-head">
+              <span className="missed-tag"><Icon name="clock" size={13} />{tr("missed")}</span>
+              <span className="missed-when">{tr("wasDue")} {dueLabel(quickTodo.due_at as string)}</span>
+            </div>
+            <p className="missed-hint">{tr("missedHint")}</p>
+            <div className="delay-row" role="group" aria-label={tr("delayFor")}>
+              {DELAY_PRESETS.map((d) => (
+                <button key={d.key} type="button" className="delay-chip" disabled={busy === "delay"} onClick={() => void delayTodo(quickTodo, new Date(Date.now() + d.ms))}>
+                  {tr(d.key)}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="delay-chip custom"
+                aria-expanded={!!quick.delayCustomOpen}
+                aria-pressed={!!quick.delayCustomOpen}
+                onClick={() => {
+                  haptic("select");
+                  setQuick({ ...quick, delayCustomOpen: !quick.delayCustomOpen, delayCustom: quick.delayCustom || toLocalInput(new Date(Date.now() + 2 * 60 * 60 * 1000)) });
+                }}
+              >
+                <Icon name="clock" size={14} />{tr("delayCustom")}
+              </button>
+            </div>
+            {quick.delayCustomOpen ? (
+              <div className="delay-custom">
+                <input
+                  type="datetime-local"
+                  aria-label={tr("delayTo")}
+                  value={quick.delayCustom || ""}
+                  min={toLocalInput(new Date(Date.now() + 60 * 1000))}
+                  onChange={(e) => setQuick({ ...quick, delayCustom: e.target.value })}
+                />
+                <Button
+                  size="sm"
+                  disabled={busy === "delay"}
+                  onClick={() => {
+                    const d = quick.delayCustom ? new Date(quick.delayCustom) : null;
+                    if (!d || Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) {
+                      setNotice({ kind: "err", text: tr("delayFuture") });
+                      haptic("error");
+                      return;
+                    }
+                    void delayTodo(quickTodo, d);
+                  }}
+                >
+                  <Icon name="check" size={15} />{tr("delayApply")}
+                </Button>
+              </div>
+            ) : null}
           </div>
         ) : null}
         <div className="preset-block" style={{ marginBottom: 13 }}>

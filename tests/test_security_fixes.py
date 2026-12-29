@@ -175,6 +175,42 @@ async def test_dev_login_only_on_loopback_with_setting(monkeypatch):
         await engine.dispose()
 
 
+async def test_delaying_todo_rearms_notification(client):
+    """Changing a todo's due time (delaying a missed task) clears notified_at so the bot pings again at the new time."""
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from app.models import Todo
+
+    h = {"X-Test-User": "7"}
+    r = await client.post("/api/todos", json={"title": "Missed thing", "due_at": "2026-12-29T08:00:00Z"}, headers=h)
+    assert r.status_code == 200
+    tid = r.json()["id"]
+    # simulate the cron having pinged it already
+    r = await client.patch(f"/api/todos/{tid}", json={"status": "open"}, headers=h)
+    assert r.status_code == 200
+    session_gen = app.dependency_overrides[db_session]()
+    session = await anext(session_gen)
+    t = await session.scalar(select(Todo).where(Todo.id == tid))
+    t.notified_at = datetime(2026, 12, 29, 8, 0, tzinfo=timezone.utc)
+    await session.commit()
+
+    r = await client.patch(f"/api/todos/{tid}", json={"due_at": "2026-12-29T13:00:00Z"}, headers=h)
+    assert r.status_code == 200 and r.json()["due_at"].startswith("2026-12-29T13:00")
+    session = await anext(app.dependency_overrides[db_session]())
+    t = await session.scalar(select(Todo).where(Todo.id == tid))
+    await session.refresh(t)
+    assert t.notified_at is None
+    # a title-only edit must not re-arm anything
+    t.notified_at = datetime(2026, 12, 29, 13, 0, tzinfo=timezone.utc)
+    await session.commit()
+    r = await client.patch(f"/api/todos/{tid}", json={"title": "Missed thing v2"}, headers=h)
+    assert r.status_code == 200
+    session = await anext(app.dependency_overrides[db_session]())
+    t = await session.scalar(select(Todo).where(Todo.id == tid))
+    await session.refresh(t)
+    assert t.notified_at is not None
+
+
 async def test_group_items_flow_and_permissions(client):
     """Team plan items: every member can add; only the author or a leader may edit/delete; 1..5 importance enforced."""
     gid, _tid, owner, member = await make_group(client)

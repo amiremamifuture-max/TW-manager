@@ -399,7 +399,10 @@ async def create_todo(body: TodoIn, tg: dict = Depends(current_telegram_user), d
 async def patch_todo(todo_id: int, body: TodoPatch, tg: dict = Depends(current_telegram_user), db: AsyncSession = Depends(db_session)):
     t = await db.get(Todo, todo_id)
     if not t or t.user_id != tg["id"]: err(404, "Todo not found")
-    for k, v in body.model_dump(exclude_none=True).items(): setattr(t, k, v)
+    patch = body.model_dump(exclude_none=True)
+    for k, v in patch.items(): setattr(t, k, v)
+    # A new due time (delaying a missed task) re-arms the bot ping for that time.
+    if "due_at" in patch: t.notified_at = None
     await db.commit(); return {"id": t.id, "title": t.title, "notes": t.notes, "due_at": t.due_at.isoformat() if t.due_at else None, "priority": t.priority, "status": t.status, "section_id": t.section_id}
 
 

@@ -1176,7 +1176,8 @@ async function handleApi(ctx: ApiCtx): Promise<Response> {
       const args: unknown[] = [];
       if (b.title !== undefined && b.title !== null) { sets.push("title = ?"); args.push(needString(b.title, "title", 1, 200)); }
       if (b.notes !== undefined && b.notes !== null) { sets.push("notes = ?"); args.push(optString(b.notes, "notes", "", 5000)); }
-      if (b.due_at !== undefined && b.due_at !== null) { sets.push("due_at = ?"); args.push(toInstant(b.due_at, "due_at")); }
+      // A new due time (delaying a missed task) re-arms the bot ping for that time.
+      if (b.due_at !== undefined && b.due_at !== null) { sets.push("due_at = ?"); args.push(toInstant(b.due_at, "due_at")); sets.push("notified_at = NULL"); }
       if (b.priority !== undefined && b.priority !== null) { sets.push("priority = ?"); args.push(needEnum(b.priority, "priority", ["low", "medium", "high"] as const)); }
       if (b.status !== undefined && b.status !== null) { sets.push("status = ?"); args.push(needEnum(b.status, "status", ["open", "done"] as const)); }
       if (b.section_id !== undefined && b.section_id !== null) {

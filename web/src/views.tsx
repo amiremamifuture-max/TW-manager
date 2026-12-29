@@ -21,7 +21,7 @@ const RECURRENCE_KEY: Record<string, string> = { daily: "daily", weekly: "weekly
    Empty runs of two hours or more fold into one tap-to-expand pill, so a day
    with a few items fits on one screen; todos carry their own done checkbox.
    -------------------------------------------------------------------------- */
-type DayBlock = { key: string; kind: "todo" | "reminder"; id: number; title: string; minutes: number; done: boolean; sub: string };
+type DayBlock = { key: string; kind: "todo" | "reminder"; id: number; title: string; minutes: number; done: boolean; missed: boolean; sub: string };
 type PlacedBlock = DayBlock & { col: number; colCount: number };
 type HourSeg = { kind: "hour"; h: number; y: number };
 type GapSeg = { kind: "gap"; key: string; from: number; to: number; y: number; expanded: boolean };
@@ -45,12 +45,16 @@ export function DayTimeline(props: {
   const blocks: DayBlock[] = [];
   for (const td of todos) {
     if (!td.due_at) continue;
-    blocks.push({ key: `t${td.id}`, kind: "todo", id: td.id, title: td.title, minutes: minutesOfDay(new Date(td.due_at)), done: td.status === "done", sub: "" });
+    const due = new Date(td.due_at);
+    blocks.push({
+      key: `t${td.id}`, kind: "todo", id: td.id, title: td.title, minutes: minutesOfDay(due), done: td.status === "done",
+      missed: td.status !== "done" && due.getTime() < now.getTime(), sub: "",
+    });
   }
   for (const r of reminders) {
     blocks.push({
       key: `r${r.id}`, kind: "reminder", id: r.id, title: r.text, minutes: minutesOfDay(new Date(r.due_at)),
-      done: r.status === "done", sub: r.recurrence === "once" ? tr("oneTime") : tr(RECURRENCE_KEY[r.recurrence] || r.recurrence),
+      done: r.status === "done", missed: false, sub: r.recurrence === "once" ? tr("oneTime") : tr(RECURRENCE_KEY[r.recurrence] || r.recurrence),
     });
   }
   blocks.sort((a, b) => a.minutes - b.minutes || (a.kind === "reminder" ? -1 : 1));
@@ -206,7 +210,7 @@ export function DayTimeline(props: {
               key={b.key}
               role="button"
               tabIndex={0}
-              className={`tl-block ${b.kind === "reminder" ? "coral has-ico" : "has-tick"} ${b.done ? "done" : ""}`}
+              className={`tl-block ${b.kind === "reminder" ? "coral has-ico" : "has-tick"} ${b.done ? "done" : ""} ${b.missed ? "missed" : ""}`}
               style={{
                 top,
                 insetInlineStart: `calc(${(b.col / b.colCount) * 100}% + 2px)`,
@@ -222,6 +226,7 @@ export function DayTimeline(props: {
             >
               <span className="blk-title">{b.title}</span>
               <span className="blk-meta">
+                {b.missed ? <span className="blk-flag">{tr("missed")}</span> : null}
                 <span className="num">{n(minutesToClock(b.minutes))}</span>
                 {b.sub ? ` · ${b.sub}` : ""}
                 {b.done ? ` · ${tr("done")}` : ""}
